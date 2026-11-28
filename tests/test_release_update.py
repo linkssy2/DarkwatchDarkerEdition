@@ -173,6 +173,17 @@ class ReleaseUpdateTests(unittest.TestCase):
                     update.recover(self.root)
         self.assertEqual((self.root / 'GameData/hd.pack').read_bytes(), b'preserve exactly')
 
+    def test_recomplauncher_refuses_to_download_or_replace(self):
+        package(self.root, '0.6.1')
+        before = self.snapshot()
+        with patch.dict(os.environ, {'RECOMPLAUNCHER': '1'}), \
+                patch.object(release_download, 'prepare') as download:
+            with self.assertRaises(ValueError):
+                update.prepare(self.root, '0.6.1', 'windows')
+        download.assert_not_called()
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.root / update.STAGE).exists())
+
     def test_cancel_and_download_failure_leave_existing_package_untouched(self):
         package(self.root, '0.6.1')
         before = self.snapshot()

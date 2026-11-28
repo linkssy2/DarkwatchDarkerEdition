@@ -180,6 +180,8 @@ def package_files(root, platform):
 
 
 def prepare(root, current_version, platform, notify=lambda *a, **k: None, check_cancel=lambda: None):
+    if os.environ.get('RECOMPLAUNCHER') == '1':
+        raise ValueError('RecompLauncher keeps this game up to date. Update it from RecompLauncher.')
     import release_download
     root = Path(root).absolute()
     scratch = safe(root, STAGE)

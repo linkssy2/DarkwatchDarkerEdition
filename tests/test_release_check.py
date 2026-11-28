@@ -213,6 +213,14 @@ class ReleaseNetworkTests(ReleaseAssertions):
                 self.unavailable(result)
                 self.assertEqual(response.read_sizes, [2 * 1024 * 1024 + 1])
 
+    def test_recomplauncher_skips_the_network_check(self):
+        with patch.dict(release_check.os.environ, {'RECOMPLAUNCHER': '1'}), \
+                patch.object(release_check.urllib.request, 'build_opener') as build:
+            result = release_check.check('0.6', 'windows')
+        build.assert_not_called()
+        self.assertEqual(result['status'], 'managed')
+        self.assertIn('RecompLauncher', result['message'])
+
     def test_check_and_format_need_no_local_files_or_installation(self):
         response = Response(json.dumps([release('v0.7')]).encode())
         opener = Mock()
