@@ -383,6 +383,31 @@ def check(version, platform):
             linux.restart_launcher(self.root, ["--update"])
         execute.assert_called_once_with(sys.executable, [sys.executable, "-B", str(self.root / "linux/launcher.py"), "--update"])
 
+    def test_recomplauncher_hides_updates_and_never_checks_or_downloads(self):
+        with mock.patch.dict(linux.os.environ, {"RECOMPLAUNCHER": "1"}), \
+             mock.patch.object(linux.sys, "platform", "linux"), \
+             mock.patch.object(linux, "recover_update", return_value=False), \
+             mock.patch.object(linux, "check_releases") as check, \
+             mock.patch.object(linux, "download_update") as download, \
+             mock.patch.object(linux, "start_release_check") as start, \
+             mock.patch.object(linux, "steam_tools", return_value=self.tools), \
+             mock.patch.object(linux, "run_action") as run:
+            for argv in (["--check-updates"], ["--download-update"]):
+                with self.subTest(argv=argv), mock.patch("builtins.print") as output:
+                    self.assertEqual(linux.main(argv), 0)
+                    output.assert_called_once_with(linux.MANAGED_TEXT)
+            with mock.patch.object(linux.sys.stdin, "isatty", return_value=True), \
+                 mock.patch("builtins.input", side_effect=["3", "2", "0", "0"]), mock.patch("builtins.print") as output:
+                self.assertEqual(linux.main([]), 0)
+            text = "\n".join(str(call.args[0]) for call in output.call_args_list if call.args)
+            self.assertIn(linux.MANAGED_TEXT, text)
+            self.assertNotIn("Check / Install Updates", text)
+            self.assertNotIn("Download and Update", text)
+        check.assert_not_called()
+        download.assert_not_called()
+        start.assert_not_called()
+        run.assert_not_called()
+
     def test_menu_download_and_update_uses_explicit_choice_only(self):
         with mock.patch.object(linux.sys, "platform", "linux"), \
              mock.patch.object(linux.sys.stdin, "isatty", return_value=True), \
