@@ -16,7 +16,7 @@ REFERENCE = REPO.parent / 'Urban Chaos Riot Response Recompiled'
 PYTHON = REFERENCE / '.tools/python'
 VS = Path('C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools')
 CRT = VS / 'VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT'
-VERSION = '0.8.2'
+VERSION = '0.8.3'
 RELEASE_PROFILE = {'name': 'release-candidate', 'diagnostics': False, 'strict_assets': True}
 LAUNCHER = 'Darkwatch Darker Edition.exe'
 DIRECT_PLAY = 'Play Darkwatch.exe'
@@ -46,7 +46,18 @@ Successful installs and updates remove superseded version folders. Unique older
 saves, settings, add-ons and unknown files are kept under GameData/preserved-user-data.
 Failed or cancelled installations keep the previous working version.
 
-Darkwatch: Darker Edition - 0.8.2
+Darkwatch: Darker Edition - 0.8.3
+
+UPDATING FROM 0.8.2
+The 0.8.2 built-in updater cannot accept the new RecompLauncher files. Close the
+game, extract this release into a new folder, and choose Use Existing Install
+in the new launcher to reuse the old installation and saves. Keep that old data
+folder in place. Alternatively, copy your complete GameData into the new folder.
+Quiver 3.5.1's updater was tested with this package layout and preserves saves.
+RecompLauncher manages its own installation separately; expanded characters are
+an optional fresh-install choice. Its settings and save backups use its data
+folder. Its managed mode disables our self-updater; standalone updates remain
+available in this new launcher. Linux/Proton remains experimental.
 
 Matching Windows and experimental Linux/Proton packages. Co-op remains BETA.
 Keep using the existing separate 0.7 HD texture pack; no new pack or
@@ -278,6 +289,8 @@ def hd_sources():
 def sources():
     runtime = REPO / 'build/xbexbe-release'
     plan = {
+        'recomplauncher.json': HERE / 'recomplauncher.json',
+        'recomplauncher.py': HERE / 'recomplauncher.py',
         'payload/setup_backend.py': HERE / 'setup_backend.py',
         'payload/release_check.py': HERE / 'release_check.py',
         'payload/release_download.py': HERE / 'release_download.py',

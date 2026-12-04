@@ -545,6 +545,25 @@ class LauncherUiHarness {
         Evidence["release_check_startup_once_and_no_direct_play_check"]=true;
     }
 
+    static void RecompLauncherManaged() {
+        string calls=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"managed-release-calls.txt");
+        string actions=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"managed-actions.txt");
+        Environment.SetEnvironmentVariable("DARKWATCH_UI_RELEASE_CALLS",calls);
+        Environment.SetEnvironmentVariable("DARKWATCH_UI_ACTIONS",actions);
+        Environment.SetEnvironmentVariable("DARKWATCH_UI_RELEASE_MODE","available");
+        var l=new Launcher(true);
+        State(l,new Dictionary<string,object>{{"installed",true},{"ready",true},{"message","Installed fixture state"},{"percent",100}});
+        Finish((Task)Call(l,"CheckForUpdates"));
+        Manage(l);
+        Check(!Visible(l,"CheckUpdatesButton"),"Update check offered under RecompLauncher");
+        Check(Visible(l,"ReleaseStatus")&&Element<TextBlock>(l,"ReleaseStatus").Text=="RecompLauncher keeps this game up to date","RecompLauncher note missing");
+        Click(l,"CheckUpdatesButton"); Click(l,"ReleaseButton");
+        Check(!Visible(l,"ReleaseButton"),"Install update offered under RecompLauncher");
+        Check(!File.Exists(calls),"Release check ran under RecompLauncher");
+        Check(!File.Exists(actions),"Backend action ran under RecompLauncher");
+        Evidence["recomplauncher_no_release_check_or_update"]=true;
+    }
+
     static void DownloadUpdates() {
         foreach(string mode in new[]{"download-failure","download-missing","cancel"}) {
             var l=new Launcher(true);
@@ -886,6 +905,7 @@ class LauncherUiHarness {
         try {
             var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            if(args.Length>0&&args[0]=="--recomplauncher") {RecompLauncherManaged();Console.WriteLine(Json.Serialize(Evidence));return 0;}
             Quote(); ResourcesAndState(); SourceSelection(); ProcessEvents(); Navigation(); ReuseAndUpdate(); ReleaseChecks(); DownloadUpdates(); DropInIso(); Cancellation(); Language(); PortugueseLanguage(); DiscLanguages(); Preview(args[0]); ReleaseAndSmallDesktop(args[1],args[2]);
             Evidence["shown_windows"]=0; Evidence["real_backend_or_game_started"]=false;
             Console.WriteLine(Json.Serialize(Evidence)); return 0;
@@ -925,7 +945,12 @@ class LauncherUiTests(unittest.TestCase):
             tree = ast.parse((ROOT / "launcher/package.py").read_text(encoding="utf-8"))
             version = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
                            and any(isinstance(target, ast.Name) and target.id == "VERSION" for target in node.targets))
-            result = subprocess.run([str(executable), str(evidence), str(production), version], capture_output=True, encoding="utf-8-sig", timeout=35)
+            normal = {name: value for name, value in os.environ.items() if name.upper() != "RECOMPLAUNCHER"}
+            managed = subprocess.run([str(executable), "--recomplauncher"], capture_output=True, encoding="utf-8-sig", timeout=35,
+                                     env=normal | {"RECOMPLAUNCHER": "1"})
+            self.assertEqual(managed.returncode, 0, managed.stdout + managed.stderr)
+            self.assertTrue(json.loads(managed.stdout)["recomplauncher_no_release_check_or_update"])
+            result = subprocess.run([str(executable), str(evidence), str(production), version], capture_output=True, encoding="utf-8-sig", timeout=35, env=normal)
             (evidence / "harness.log").write_text(result.stdout + result.stderr, encoding="utf-8")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             report = json.loads(result.stdout)

@@ -1,0 +1,150 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "linkssy2/DarkwatchDarkerEdition",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Original Xbox Darkwatch ISO",
+      "role": "game",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso"
+          ]
+        }
+      ]
+    }
+  ],
+  "start": {
+    "program": [
+      "payload/python/python.exe",
+      "windows/payload/python/python.exe"
+    ],
+    "args": [
+      "-X",
+      "utf8",
+      "-B",
+      "{install}/recomplauncher.py",
+      "--play"
+    ]
+  },
+  "prepare": {
+    "program": [
+      "payload/python/python.exe",
+      "windows/payload/python/python.exe"
+    ],
+    "args": [
+      "-X",
+      "utf8",
+      "-B",
+      "{install}/recomplauncher.py",
+      "--prepare",
+      "--game={input:game}"
+    ],
+    "label": "Prepare Darkwatch from your Xbox disc",
+    "done": [
+      "{data}/GameData/recomplauncher-ready.json"
+    ],
+    "keeps_copy": true,
+    "options": [
+      {
+        "id": "enhanced_characters",
+        "label": "Expanded characters, enhanced models and animations",
+        "note": "Fresh installs only. Leave off for original playable characters and animations.",
+        "args": [
+          "--enhanced"
+        ],
+        "default": false
+      }
+    ]
+  },
+  "saves": [
+    "{data}/GameData/versions/00000000000000000000000000000066/hdd",
+    "{data}/GameData/versions/00000000000000000000000000000066/darkwatch_xbe_settings.toml"
+  ],
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [
+        {
+          "path": "{data}/GameData/versions/00000000000000000000000000000066/darkwatch_xbe_settings.toml"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Graphics",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vsync": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vsync": "false"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hd_hud",
+      "label": "HD HUD",
+      "group": "Graphics",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "hd_ui": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "hd_ui": "false"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fps",
+      "label": "Frame limit",
+      "group": "Graphics",
+      "choices": [
+        {
+          "label": "30 FPS",
+          "set": {
+            "fps_cap": "30"
+          }
+        },
+        {
+          "label": "60 FPS",
+          "set": {
+            "fps_cap": "60"
+          }
+        },
+        {
+          "label": "120 FPS",
+          "set": {
+            "fps_cap": "120"
+          }
+        }
+      ]
+    }
+  ],
+  "folders": {
+    "game": [
+      {
+        "path": "{data}/GameData"
+      }
+    ]
+  }
+}

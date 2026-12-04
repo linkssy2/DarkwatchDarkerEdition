@@ -11,7 +11,14 @@ namespace DarkwatchDarkerEdition
 {
     public static class SetupProcess
     {
-        public static string InstallRoot(string package) { return Path.Combine(package, "GameData"); }
+        public static string InstallRoot(string package) {
+            string managed = Environment.GetEnvironmentVariable("RECOMPLAUNCHER_DATA");
+            if (Environment.GetEnvironmentVariable("RECOMPLAUNCHER") == "1" && !String.IsNullOrEmpty(managed)) {
+                if (!Path.IsPathRooted(managed)) throw new IOException("RecompLauncher data directory must be absolute.");
+                return Path.Combine(managed, "GameData");
+            }
+            return Path.Combine(package, "GameData");
+        }
 
         static bool RealPath(string path, bool directory, bool optional = false)
         {

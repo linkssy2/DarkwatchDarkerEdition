@@ -133,15 +133,27 @@ using BodyVector=std::array<float,3>;
 float BodyDot(const BodyVector& a,const BodyVector& b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
 BodyVector BodyCross(const BodyVector& a,const BodyVector& b){return {a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]};}
 bool AlignFirstPersonBody(uint8_t* base,uint32_t matrices,unsigned bones,const DarkwatchFirstPersonFrame& frame){
-    BodyVector origin{},old_forward{},target{},old_right{},right{};
+    BodyVector origin{},old_forward{},old_up{},target{},old_right{},right{},yaw_forward{},yaw_right{};
     std::memcpy(origin.data(),base+matrices+48,12);
+    std::memcpy(old_right.data(),base+matrices,12);
+    std::memcpy(old_up.data(),base+matrices+16,12);
     std::memcpy(old_forward.data(),base+matrices+32,12);
+    // Only the root used by the neutral torso loses pelvis pitch/roll. Applying
+    // that correction to animated legs lifts the crouched knees into the eye.
+    for(auto* axis:{&old_right,&old_up,&old_forward}){
+        const float length=std::sqrt(BodyDot(*axis,*axis));
+        if(!std::isfinite(length)||std::abs(length-1.f)>.01f)return false;
+        for(auto& v:*axis)v/=length;
+    }
+    if(std::abs(BodyDot(old_right,old_up))>.01f || std::abs(BodyDot(old_right,old_forward))>.01f ||
+       std::abs(BodyDot(old_up,old_forward))>.01f || BodyDot(BodyCross(old_right,old_up),old_forward)<.99f)return false;
+    right=BodyCross(frame.up,frame.forward);
     const float vertical=BodyDot(old_forward,frame.up);
-    for(unsigned a=0;a<3;++a)old_forward[a]-=vertical*frame.up[a];
-    const float length=std::sqrt(BodyDot(old_forward,old_forward));
-    if(!std::isfinite(length)||length<.1f)return false;
-    for(auto& v:old_forward)v/=length;
-    old_right=BodyCross(frame.up,old_forward);right=BodyCross(frame.up,frame.forward);
+    for(unsigned a=0;a<3;++a)yaw_forward[a]=old_forward[a]-vertical*frame.up[a];
+    const float heading_length=std::sqrt(BodyDot(yaw_forward,yaw_forward));
+    if(!std::isfinite(heading_length)||heading_length<.01f)return false;
+    for(auto& v:yaw_forward)v/=heading_length;
+    yaw_right=BodyCross(frame.up,yaw_forward);
     // 30 cm render-only setback keeps the neutral torso outside the native eye;
     // captured 193048/193052 expose shoulder cuts at the anatomical 10 cm seat.
     for(unsigned a=0;a<3;++a)target[a]=frame.eye[a]-.30f*frame.forward[a];
@@ -154,7 +166,7 @@ bool AlignFirstPersonBody(uint8_t* base,uint32_t matrices,unsigned bones,const D
         const uint32_t at=matrices+b*64+column*16;
         std::memcpy(v.data(),base+at,12);
         for(unsigned a=0;a<3;++a){if(!std::isfinite(v[a]))return false;if(column==3)v[a]-=origin[a];}
-        const float x=BodyDot(v,old_right),y=BodyDot(v,frame.up),z=BodyDot(v,old_forward);
+        const float x=BodyDot(v,b?yaw_right:old_right),y=BodyDot(v,b?frame.up:old_up),z=BodyDot(v,b?yaw_forward:old_forward);
         for(unsigned a=0;a<3;++a)rotated[a]=x*right[a]+y*frame.up[a]+z*frame.forward[a]+(column==3?target[a]:0.f);
         std::memcpy(base+at,rotated.data(),12);
     }

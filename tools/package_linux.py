@@ -30,6 +30,8 @@ def package(windows, wrapper, output):
     }
     manifest = windows / 'package-manifest.json'
     members['windows/package-manifest.json'] = (manifest, windows_package.sha(manifest), 0o644)
+    for name in ('recomplauncher.json', 'recomplauncher.py'):
+        members[name] = (windows / name, windows_package.sha(windows / name), 0o644)
     for source, (destination, mode) in WRAPPER_FILES.items():
         path = wrapper / source
         if path.is_symlink() or not path.is_file():

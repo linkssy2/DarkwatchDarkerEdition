@@ -67,6 +67,9 @@ def check_releases(root):
                     message="Could not check for new releases. You can keep playing and try again later.")
 
 
+MANAGED_TEXT = "Updates: RecompLauncher keeps this game up to date."
+
+
 def release_text(result):
     text = str(result.get("message", "Could not check for new releases."))
     if result.get("status") == "available" and result.get("release_url"):
@@ -623,6 +626,10 @@ def main(argv=None):
         for option in ("steam_root", "proton"):
             if getattr(args, option):
                 restart_options += ["--" + option.replace("_", "-"), str(getattr(args, option))]
+        managed = os.environ.get("RECOMPLAUNCHER") == "1"
+        if managed and (args.download_update or args.check_updates):
+            print(MANAGED_TEXT)
+            return 0
         if args.download_update:
             installed = download_update(root)
             restart_launcher(root, restart_options + (["--update"] if installed else []))
@@ -640,7 +647,7 @@ def main(argv=None):
         choices = {"1": "--import-iso", "2": "--use-installation", "3": "--verify", "4": "--status",
                    "5": "--update", "6": "--install-hd-textures", "7": "--install-spanish", "8": "--set-language", "9": "--set-diagnostics", "10": "--install-portuguese"}
         menu = "home"
-        pending_release = start_release_check(root)
+        pending_release = None if managed else start_release_check(root)
         if detect_assets_iso(root, tools):
             menu = "source"
         while True:
@@ -656,7 +663,9 @@ def main(argv=None):
                 print("\nDarkwatch: Darker Edition\n"
                       "First time? Put your Xbox ISO in assets and restart, or use Manage installation → Select Game.\n"
                       "Already installed elsewhere? Manage installation → Use Existing Install.\n\n"
-                      "1 Play\n2 Manage installation\n3 Check / Install Updates\n4 Skip intro\n0 Exit")
+                      "1 Play\n2 Manage installation\n" +
+                      (MANAGED_TEXT + "\n" if managed else "3 Check / Install Updates\n") +
+                      "4 Skip intro\n0 Exit")
             elif menu == "manage":
                 print("\nManage installation\nChoose an action below. Updates reuse your installed setup.\n\n"
                       "GAME FILES\n"
@@ -681,7 +690,7 @@ def main(argv=None):
                 menu = "manage" if menu == "source" else "home"
                 continue
             if menu == "home":
-                if choice in ("2", "3"):
+                if choice == "2" or (choice == "3" and not managed):
                     menu = "manage" if choice == "2" else "updates"
                     continue
                 action = {"1": "--play", "4": "--set-skip-intro"}.get(choice)

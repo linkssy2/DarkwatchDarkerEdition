@@ -25,6 +25,9 @@ class LinuxPackageTests(unittest.TestCase):
         # A non-allowlisted local file must never enter a release archive.
         (self.windows / 'save.dat').write_bytes(b'private fixture')
         self.files = {'payload.bin': pack.windows_package.sha(self.windows / 'payload.bin')}
+        for name in ('recomplauncher.json', 'recomplauncher.py'):
+            (self.windows / name).write_bytes((ROOT / 'launcher' / name).read_bytes())
+            self.files[name] = pack.windows_package.sha(self.windows / name)
         for name in pack.WRAPPER_FILES:
             (self.wrapper / name).write_bytes(b'fixture\n')
         self.output = self.root / 'release.tar.gz'
@@ -38,7 +41,7 @@ class LinuxPackageTests(unittest.TestCase):
         self.assertFalse(result['linux_gameplay_verified'])
         with tarfile.open(self.output) as archive:
             entries = archive.getmembers()
-            self.assertEqual(len(entries), 7)
+            self.assertEqual(len(entries), 11)
             self.assertTrue(any(entry.name.endswith('/assets/README.txt') for entry in entries))
             self.assertTrue(all(entry.isfile() for entry in entries))
             self.assertFalse(any(entry.name.endswith('save.dat') for entry in entries))

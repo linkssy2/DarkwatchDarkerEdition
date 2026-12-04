@@ -1,6 +1,7 @@
 """Read public release metadata; never download or change an installation."""
 import json
 import http.client
+import os
 import re
 import urllib.error
 import urllib.request
@@ -10,6 +11,11 @@ API_URL = 'https://api.github.com/repos/linkssy2/DarkwatchDarkerEdition/releases
 TIMEOUT = 5
 MAX_BYTES = 2 * 1024 * 1024
 SUFFIX = {'windows': 'Windows-x64.zip', 'linux': 'Linux-Proton-Experimental.tar.gz'}
+
+
+def managed():
+    """RecompLauncher installs and updates this folder itself."""
+    return os.environ.get('RECOMPLAUNCHER') == '1'
 
 
 def version(text):
@@ -26,6 +32,9 @@ def format_message(result, language='en'):
     if result['status'] == 'current':
         return ('No hay una versión más reciente para esta plataforma.' if spanish else
                 'No newer release is available for this platform.')
+    if result['status'] == 'managed':
+        return ('RecompLauncher mantiene este juego actualizado.' if spanish else
+                'RecompLauncher keeps this game up to date.')
     return ('No se pudieron comprobar las actualizaciones. Puedes seguir jugando.' if spanish else
             'Could not check for updates. You can keep playing.')
 
@@ -79,6 +88,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def check(current_version, platform='windows'):
+    if managed():
+        return result('managed', current_version, platform)
     if version(current_version) is None or platform not in SUFFIX:
         return result('unavailable', current_version, platform)
     request = urllib.request.Request(API_URL, headers={

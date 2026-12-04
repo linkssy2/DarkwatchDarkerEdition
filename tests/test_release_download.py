@@ -78,6 +78,24 @@ class Response(io.BytesIO):
 
 
 class StagingTests(unittest.TestCase):
+    def test_managed_linux_wrappers_are_pinned_to_windows_manifest(self):
+        files = contents('linux')
+        manifest = json.loads(files['windows/package-manifest.json'])
+        for name in staging.MANAGED_WRAPPERS:
+            files[name] = files['windows/' + name] = b'integration fixture'
+            manifest['files'][name] = sha(files[name])
+        files['windows/package-manifest.json'] = json.dumps(manifest).encode()
+        with tempfile.TemporaryDirectory(dir=self.scratch) as subdir:
+            original = self.scratch
+            self.scratch = Path(subdir)
+            try:
+                self.stage(archive_bytes('linux', files), 'linux')
+            finally:
+                self.scratch = original
+        files['recomplauncher.py'] = b'modified root script'
+        with self.assertRaisesRegex(ValueError, 'wrapper failed verification'):
+            self.stage(archive_bytes('linux', files), 'linux')
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

@@ -24,6 +24,7 @@ PROFILE = {'name': 'release-candidate', 'diagnostics': False, 'strict_assets': T
 WRAPPERS = {'Darkwatch.sh', 'linux/launcher.py', 'linux/run_backend.py', 'README-LINUX.md', 'assets/README.txt'}
 REQUIRED = {'Darkwatch Darker Edition.exe', 'Play Darkwatch.exe', 'payload/setup_backend.py',
             'payload/python/python.exe', 'payload/runtime/darkwatch_xbe.exe'}
+MANAGED_WRAPPERS = ('recomplauncher.json', 'recomplauncher.py')
 
 
 def trusted_url(url):
@@ -242,6 +243,12 @@ def verify(state, version, platform):
     if not isinstance(files, dict) or not REQUIRED <= files.keys():
         raise ValueError('Release package manifest is incomplete.')
     expected = {manifest_name} | (WRAPPERS if platform == 'linux' else set())
+    if platform == 'linux':
+        for name in MANAGED_WRAPPERS:
+            if name in files:
+                if state.hashes.get(name) != files[name]:
+                    raise ValueError('Managed launcher wrapper failed verification: ' + name)
+                expected.add(name)
     for name, digest in files.items():
         state.cancel()
         relative_path(name)

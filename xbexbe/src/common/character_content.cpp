@@ -155,6 +155,15 @@ constexpr auto kOnlineBattleArchives = [] {
 #endif
 const std::array<ArchivePin, 3>& AdmittedArchives() {
 #ifndef XBE_RELEASE
+    // Private sniper/cutscene proximity fixture, with the native trigger intact.
+    static constexpr auto sniper_cutscene = [] {
+        auto pins = kCharacterArchives;
+        pins[1].size = 3075404355;
+        pins[1].sha256 = "eb7b839dd43113dffb5b57774ae76364777cc39c8fcc014e0d7797deed178b97";
+        return pins;
+    }();
+    const char* sniper_fixture = std::getenv("DARKWATCH_DIAGNOSTIC_SNIPER_CUTSCENE");
+    if (sniper_fixture && std::string_view(sniper_fixture) == sniper_cutscene[1].sha256) return sniper_cutscene;
     // Private Cemetery hub start; exact payload only, never a release bypass.
     static constexpr auto graveyard = [] {
         auto pins = kCharacterArchives;

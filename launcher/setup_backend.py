@@ -59,11 +59,24 @@ CHUNK = 8 * 1024 * 1024
 PARTITIONS = (0, 0x18300000)
 EXE = "darkwatch_xbe.exe"
 SETTINGS = "darkwatch_xbe_settings.toml"
+# Stable managed paths let the external launcher edit settings and back up only saves.
+MANAGED_VERSION = "00000000000000000000000000000066"
+
+
+def managed_root():
+    value = os.environ.get("RECOMPLAUNCHER_DATA") if os.environ.get("RECOMPLAUNCHER") == "1" else None
+    if not value:
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        raise ValueError("RecompLauncher data directory must be absolute.")
+    return path / "GameData"
+
 # Exact reviewed local campaign builds; arbitrary installation-provided hashes are never trusted.
 CAMPAIGN_BUILDS = {'b96f88fd964f149c11915794a595f9597ab29a8209166d54d4f05a5cc2bf3c04': {'packfile.pck': (199254290, '7f520632e0f2ceac93b3d0cccdf91af8011907d399ae85dec01e2c3c6fe68a83'), 'LvlSingl.pck': (3012989507, '0afa41525e9983e6df7580b27caba1824f4a0c8a23a5030abc0422fa14e58f94'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'd5880fb87e6f12dab0faeb5f5a1b2b9f8fa53df304624ed7a17885df3688ad37': {'packfile.pck': (200704954, '656c752a29c0dfa52bfb557f911a40233ef53c13bdaa67b56c6b38ffbf3b38df'), 'LvlSingl.pck': (3045288515, '6553332771df115b726b9e2b7d3dba2f7a24ae59134f3cfdb41ca0f886eb1692'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'dcddfb265d8578e3dedb9651db05dd2681c192ec3cd8cbb40f666a24869749c4': {'packfile.pck': (200704954, 'a414e23dae485790f1aba7e36e63746c0f7cb6eb66a69ca0861db705d8146719'), 'LvlSingl.pck': (3045288515, 'a2724db84e595461b5ed4c2e35613fb925f2cdf6233692c9e1859e6f96cf6f9f'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'e918d35dc34a1e6718af978828dff8ea32efe5dcf7f2f556c073f33c8b5e26cf': {'packfile.pck': (200704954, '5204b0dce560336ba80cb65d6dfc4e73a0504f73d5742dc2c6e837c03f215fac'), 'LvlSingl.pck': (3045288515, '797f73cab89874e431ea94996b158b19afa77eb940e03c3266ab9079e2b07bfb'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, '5eefd4a5a7406b2d30b5ff0ddec8d31e8eaf2151d966a5e2b06c0481883cadbe': {'packfile.pck': (200704954, '02774c265a1f838adf99db7ee946b59695ac6d6638e86c4b3b6db3179e848907'), 'LvlSingl.pck': (3045288515, '7d81366ee928f4db9e328a47ce42b9057378656a71059f586e15d85591ea7631'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, '4a2be3fee76f967a76f98c5c3ce8bba48ba133f4130f0a230d4d2e7304180646': {'packfile.pck': (200442226, '3736a8837f9d36e83216aae940118a7944d19e81b9a30794f7799779fe6b9206'), 'LvlSingl.pck': (3031343683, '19bf1ec7de1dd65eaee13c98fef01aebb6c48fe496c7ec1214309fa3c6514ed6'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'ed8ca59ef3abb0c3cb5ecece02d15379d9ce9f594bf0692acb90a34a21d287cc': {'packfile.pck': (200442226, '02bef06ae69fb66e6358d16fef1eeb494060ad1da7f23b2e951c8c2392092067'), 'LvlSingl.pck': (3031343683, '6d93ed66a681d77987736a69cc53ac2df2dc9372104022243a492eb57a04d0e4'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}}
 
 DISC_SOURCE = "disc-source.toml"
-PACKAGE_VERSION = "0.8.2"
+PACKAGE_VERSION = "0.8.3"
 RELEASE_PROFILE = {"name": "release-candidate", "diagnostics": False, "strict_assets": True}
 # Maximum time without a completed shader, not a limit on the whole preparation.
 SHADER_PREPARE_TIMEOUT = 15 * 60
@@ -265,10 +278,13 @@ def require_closed():
 class Setup:
     def __init__(self, package, install_root, cancel_file=None, notify=emit, ignore_location=False):
         self.package = Path(package).absolute()
-        self.local_root = Path(install_root).absolute()
+        self.local_root = managed_root() or Path(install_root).absolute()
+        self.managed = managed_root() is not None
         self.root = self.local_root
         location = safe_path(self.local_root, "installation-location.json")
         if location.exists() and not ignore_location:
+            if self.managed:
+                raise SetupError("Managed installs cannot link to another installation. Use RecompLauncher setup.")
             selected = read_json(location).get("root")
             if not isinstance(selected, str) or not Path(selected).is_absolute():
                 raise SetupError("The saved installation location is invalid. Select your existing installation again.")
@@ -446,7 +462,7 @@ class Setup:
         pointer = safe_path(root, "active.json")
         if not pointer.exists():
             versions = safe_path(root, "versions")
-            if versions.is_dir() and any(re.fullmatch("[0-9a-f]{32}", path.name) and
+            if not self.managed and versions.is_dir() and any(re.fullmatch("[0-9a-f]{32}", path.name) and
                                          safe_path(root, "versions/" + path.name + "/install.json").exists()
                                          for path in versions.iterdir()):
                 raise SetupError("Existing game folders were found, but the active installation record is missing. Choose Use Existing Install and select the folder inside GameData/versions that you want to keep using. No files were changed.")
@@ -454,12 +470,14 @@ class Setup:
         version = read_json(pointer).get("version", "")
         if not isinstance(version, str) or not re.fullmatch("[0-9a-f]{32}", version):
             raise SetupError("Installation record is damaged. Your saved data has not been changed.")
+        if self.managed and version != MANAGED_VERSION:
+            raise SetupError("Managed installation uses an unexpected save location. Keep its data and use a fresh managed folder.")
         return safe_path(root, "versions/" + version)
 
     @contextmanager
     def user_data_source(self, previous):
         # Only the first portable import adopts prior launcher saves; Play never uses AppData.
-        local = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
+        local = os.environ.get("LOCALAPPDATA") if os.name == "nt" and not self.managed else None
         if previous or not local or not Path(local).is_absolute():
             yield previous
             return
@@ -603,6 +621,8 @@ class Setup:
 
     def use_installation(self, folder):
         """Attach explicitly chosen existing data without copying it or its saves."""
+        if self.managed:
+            raise SetupError("Use RecompLauncher setup for this managed copy; standalone installs remain separate.")
         require_closed()
         folder = Path(folder).absolute()
         candidates = [folder, folder / "GameData"]
@@ -1341,13 +1361,22 @@ class Setup:
         self.verify_package()
         previous = self.active()
         previous_record = read_json(previous / "install.json") if previous else {}
+        if self.managed and previous:
+            raise SetupError("This managed copy is already installed. Use Update Game or Verify; choose a fresh managed folder to change content options.")
         profile = content_profile.choose(previous_record, profile)
         profile_record = {"content_profile": profile}
         content = content_profile.files(profile_record)
         versions = safe_path(self.root, "versions")
         versions.mkdir(parents=True, exist_ok=True)
-        version = uuid.uuid4().hex
+        version = MANAGED_VERSION if self.managed else uuid.uuid4().hex
         stage = safe_path(versions, version)
+        if self.managed and stage.exists():
+            # A terminated process cannot run finally. Preserve its incomplete files,
+            # including any restored saves, before retrying the same stable destination.
+            retained = safe_path(self.root, "preserved-user-data/interrupted-" + uuid.uuid4().hex)
+            retained.parent.mkdir(parents=True, exist_ok=True)
+            stage.rename(retained)
+            previous = retained
         stage.mkdir()
         committed = False
         try:
@@ -1548,6 +1577,7 @@ def main(argv=None):
     action.add_argument("--verify", action="store_true")
     action.add_argument("--play", action="store_true")
     args = parser.parse_args(argv)
+    args.install_root = managed_root() or args.install_root
     start_diagnostics(args.install_root, " ".join(sys.argv[1:] if argv is None else map(str, argv)))
     if args.auto_iso_folder and not args.play:
         parser.error("--auto-iso-folder is only available with --play.")

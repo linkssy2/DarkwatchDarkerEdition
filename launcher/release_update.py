@@ -16,6 +16,7 @@ import time
 STAGE = '.launcher-update'
 MANIFEST = 'package-manifest.json'
 WRAPPERS = ('Darkwatch.sh', 'linux/launcher.py', 'linux/run_backend.py', 'README-LINUX.md', 'assets/README.txt')
+MANAGED_WRAPPERS = ('recomplauncher.json', 'recomplauncher.py')
 
 
 def safe(root, name):
@@ -41,12 +42,12 @@ def safe(root, name):
 
 def owned(name, platform):
     prefix = 'windows/' if platform == 'linux' else ''
-    if platform == 'linux' and name in WRAPPERS:
+    if platform == 'linux' and name in WRAPPERS + MANAGED_WRAPPERS:
         return True
     if not name.startswith(prefix):
         return False
     local = name[len(prefix):]
-    return (local in (MANIFEST, 'Darkwatch Darker Edition.exe', 'Play Darkwatch.exe', 'README.txt', 'assets/README.txt') or
+    return (local in (MANIFEST, 'Darkwatch Darker Edition.exe', 'Play Darkwatch.exe', 'README.txt', 'assets/README.txt', 'recomplauncher.json', 'recomplauncher.py') or
             local.startswith(('payload/', 'licenses/')))
 
 
@@ -170,8 +171,10 @@ def package_files(root, platform):
     result = {prefix + name: value for name, value in files.items()}
     result[prefix + MANIFEST] = digest(path)
     if platform == 'linux':
-        for name in WRAPPERS:
+        for name in WRAPPERS + tuple(name for name in MANAGED_WRAPPERS if name in files):
             result[name] = digest(safe(root, name))
+            if name in MANAGED_WRAPPERS and result[name] != files[name]:
+                raise ValueError('Managed launcher wrapper does not match its manifest')
     for name, checksum in result.items():
         safe(root, name)
         if not owned(name, platform) or not re.fullmatch('[0-9a-f]{64}', str(checksum)):
@@ -180,6 +183,8 @@ def package_files(root, platform):
 
 
 def prepare(root, current_version, platform, notify=lambda *a, **k: None, check_cancel=lambda: None):
+    if os.environ.get('RECOMPLAUNCHER') == '1':
+        raise ValueError('RecompLauncher keeps this game up to date. Update it from RecompLauncher.')
     import release_download
     root = Path(root).absolute()
     scratch = safe(root, STAGE)

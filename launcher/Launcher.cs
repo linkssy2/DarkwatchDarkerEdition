@@ -17,9 +17,9 @@ using Microsoft.Win32;
 #if !DIRECT_PLAY
 [assembly: AssemblyTitle("Darkwatch: Darker Edition")]
 [assembly: AssemblyProduct("Darkwatch: Darker Edition")]
-[assembly: AssemblyVersion("0.8.2.0")]
-[assembly: AssemblyFileVersion("0.8.2.0")]
-[assembly: AssemblyInformationalVersion("0.8.2")]
+[assembly: AssemblyVersion("0.8.3.0")]
+[assembly: AssemblyFileVersion("0.8.3.0")]
+[assembly: AssemblyInformationalVersion("0.8.3")]
 #endif
 
 namespace DarkwatchDarkerEdition
@@ -40,6 +40,8 @@ namespace DarkwatchDarkerEdition
         readonly Action cancelPreparation;
         bool checkingRelease, startupStarted, windowClosed, completeUpdate, manageOpen, sourceOpen, releaseRequested, freshStatus;
         string releaseStatus = "idle", latestRelease, releaseUrl;
+        // RecompLauncher installs and updates this folder itself.
+        static readonly bool Managed = Environment.GetEnvironmentVariable("RECOMPLAUNCHER") == "1";
 
         T Get<T>(string name) where T : FrameworkElement { return (T)window.FindName(name); }
         string Copy(string english, string spanish) { return language == "es" ? spanish : english; }
@@ -152,11 +154,11 @@ namespace DarkwatchDarkerEdition
                 else if (manageOpen && !busy) { ShowManage(false); e.Handled = true; }
             };
             Get<Button>("CheckUpdatesButton").Click += async delegate {
-                if (busy || checkingRelease) return;
+                if (Managed || busy || checkingRelease) return;
                 releaseRequested = true; await CheckForUpdates();
             };
             Get<Button>("ReleaseButton").Click += async delegate {
-                if (busy || checkingRelease || releaseStatus != "available") return;
+                if (Managed || busy || checkingRelease || releaseStatus != "available") return;
                 if (!ValidReleaseUrl(releaseUrl, latestRelease)) {
                     releaseStatus = "unavailable"; releaseUrl = null; SetReleaseStatus(); return;
                 }
@@ -322,10 +324,12 @@ namespace DarkwatchDarkerEdition
             Get<Button>("ReleaseButton").IsEnabled = !checkingRelease && !busy;
             Get<Button>("ReleaseButton").Content = Copy("INSTALL UPDATE", "INSTALAR ACTUALIZACIÓN");
             Get<Button>("ReleaseButton").ToolTip = Copy("Download this release and update the current folder. Your game data, saves and settings are kept. The launcher restarts to finish.", "Descarga esta versión y actualiza la carpeta actual. Se conservan tus archivos, partidas y ajustes. El lanzador se reiniciará para terminar.");
-            Get<Button>("CheckUpdatesButton").IsEnabled = !checkingRelease && !busy;
+            Get<Button>("CheckUpdatesButton").Visibility = Managed ? Visibility.Collapsed : Visibility.Visible;
+            Get<Button>("CheckUpdatesButton").IsEnabled = !Managed && !checkingRelease && !busy;
             Get<Button>("CheckUpdatesButton").Content = checkingRelease ? Copy("CHECKING…", "BUSCANDO…") : Copy("CHECK FOR UPDATES", "BUSCAR ACTUALIZACIONES");
             Get<Button>("CheckUpdatesButton").ToolTip = Copy("Check GitHub for a newer Windows release. This does not change your installation.", "Busca una versión más reciente para Windows en GitHub. No modifica tu instalación.");
-            Get<TextBlock>("ReleaseStatus").Text = checkingRelease ? Copy("Checking for updates…", "Buscando actualizaciones…")
+            Get<TextBlock>("ReleaseStatus").Text = Managed ? Copy("RecompLauncher keeps this game up to date", "RecompLauncher mantiene este juego actualizado")
+                : checkingRelease ? Copy("Checking for updates…", "Buscando actualizaciones…")
                 : releaseStatus == "available" ? Copy("Version " + latestRelease + " available", "Versión " + latestRelease + " disponible")
                 : releaseStatus == "current" ? Copy("No newer release", "No hay versión más reciente")
                 : releaseStatus == "unavailable" ? Copy("Could not check for updates", "No se pudo comprobar")
@@ -334,7 +338,7 @@ namespace DarkwatchDarkerEdition
 
         async Task CheckForUpdates()
         {
-            if (checkingRelease || cancelPreparation != null || windowClosed) return;
+            if (Managed || checkingRelease || cancelPreparation != null || windowClosed) return;
             checkingRelease = true;
             SetReleaseStatus();
             Dictionary<string, object> result = null;
