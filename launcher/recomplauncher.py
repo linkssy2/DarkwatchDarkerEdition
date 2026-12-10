@@ -30,6 +30,11 @@ def execute(backend, package, args):
     root.mkdir(parents=True, exist_ok=True)
     marker = backend.safe_path(root, "recomplauncher-ready.json")
     with backend.exclusive(root):
+        archive = getattr(args, "install_hd_textures", None)
+        if archive is not None:
+            result = setup.install_hd_textures(archive)
+            print(result["message"], flush=True)
+            return 0
         if args.prepare:
             marker.unlink(missing_ok=True)
             current = setup.active()
@@ -56,6 +61,9 @@ def main(argv=None):
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--prepare", action="store_true")
     action.add_argument("--play", action="store_true")
+    # RecompLauncher appends launch options after its configured --play.
+    # Installing an add-on must finish without also starting the game.
+    parser.add_argument("--install-hd-textures", type=Path, metavar="FILE")
     parser.add_argument("--game", type=Path)
     parser.add_argument("--enhanced", action="store_true", help="Fresh installs only: expanded characters and animations")
     args = parser.parse_args(argv)

@@ -2,7 +2,7 @@
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
-#ifndef XBE_RELEASE
+#if !defined(XBE_RELEASE) || defined(DARKWATCH_ONLINE)
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -119,6 +119,11 @@ X86_FUNC(sub_00011A20) {
     ctx.esp += 12;
 }
 X86_FUNC(sub_0024AF33) {
+    const auto incoming = uint16_t(Word(base, uint64_t(ctx.esp) + 4));
+    if (incoming >= 0xB1 && incoming <= 0xB8 &&
+        DarkwatchOnlineCampaignEventContext(ctx, base))
+        DarkwatchOnlineEventRecord("campaign-hit-received", Word(base, uint64_t(ctx.ecx) + 0x68),
+            incoming, Word(base, uint64_t(ctx.ecx) + 0x2C));
     if (DarkwatchOnlineStoryControl(ctx, base)) { ctx.esp += 12; return; }
     if (DarkwatchOnlineCampaignControl(ctx, base)) { ctx.esp += 12; return; }
     // Native 24BB32 decodes two bytes; the upper half of its stack slot is unspecified.

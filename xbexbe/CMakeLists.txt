@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.25)
 project(darkwatch_xbe LANGUAGES C CXX)
 option(DARKWATCH_RELEASE "Build a quiet runtime for the own-ISO launcher" OFF)
+option(DARKWATCH_PRIVATE_ONLINE "Build private native online integration" OFF)
+option(DARKWATCH_ONLINE "Include early online play without diagnostic test controls" OFF)
+if(DARKWATCH_RELEASE AND DARKWATCH_PRIVATE_ONLINE)
+    message(FATAL_ERROR "Private online integration cannot be packaged as a release")
+endif()
 # The accepted secondary-motion solver is part of every build. Clear the retired
 # comparison option when reusing an older build directory.
 unset(DARKWATCH_KAWAII_PROTOTYPE CACHE)
@@ -47,11 +52,14 @@ set(XBE_HOST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/common/game_info.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/native_menu.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/desktop_quit.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/coop.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_menu.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_native_setup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_session_probe.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_named_events.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_campaign_barrier.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_story_events.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_encounter_authority.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_npc_ragdolls.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_cinematics.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_area_travel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_characters.cpp"
@@ -71,6 +79,7 @@ set(XBE_HOST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/common/game_info.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/character_voice_diagnostic.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/prompts.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/graphics.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/common/online_notifications.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/graphics_route.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/graphics_camera.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/ambient_occlusion.cpp"
@@ -83,6 +92,7 @@ set(XBE_HOST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/common/game_info.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/starter_grip.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/graphics_cinematic.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/graphics_presentation.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/common/motion_blur.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/graphics_view.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/ragdolls.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/gib_melee.cpp"
@@ -111,6 +121,15 @@ if(NOT GAME_PARTITIONS)
     message(FATAL_ERROR "game.toml must declare the generated partition count")
 endif()
 add_xbe_image(darkwatch_xbe default.xbe game.toml ${GAME_PARTITIONS} game)
+if(DARKWATCH_PRIVATE_ONLINE OR DARKWATCH_ONLINE)
+    target_sources(darkwatch_xbe PRIVATE src/common/online_guide/xbe_online_guest_net.cpp)
+endif()
+if(DARKWATCH_PRIVATE_ONLINE)
+    target_compile_definitions(darkwatch_xbe PRIVATE DARKWATCH_PRIVATE_ONLINE)
+endif()
+if(DARKWATCH_ONLINE)
+    target_compile_definitions(darkwatch_xbe PRIVATE DARKWATCH_ONLINE)
+endif()
 if(WIN32)
     enable_language(RC)
     set(DARKWATCH_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../launcher/assets/insignia.ico")
@@ -180,3 +199,5 @@ else()
 endif()
 # The original pad callback supplies gated UI navigation through SDL.
 target_compile_definitions(darkwatch_xbe PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
+
+target_link_libraries(darkwatch_xbe PRIVATE winhttp shell32 comdlg32 windowscodecs ole32)

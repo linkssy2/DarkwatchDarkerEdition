@@ -19,11 +19,11 @@ WRAPPER_FILES = {
 }
 
 
-def package(windows, wrapper, output):
+def package(windows, wrapper, output, private_online=False):
     windows, wrapper, output = map(Path, (windows, wrapper, output))
     if output.exists():
         raise FileExistsError('Preserve the previous archive; choose a new output')
-    verified = windows_package.verify(windows)
+    verified = windows_package.verify(windows, private_online)
     members = {
         'windows/' + name: (windows / name, digest, 0o644)
         for name, digest in verified.items()
@@ -39,7 +39,8 @@ def package(windows, wrapper, output):
         if b'\r' in path.read_bytes():
             raise ValueError('Linux wrapper files must use LF line endings: ' + source)
         members[destination] = (path, windows_package.sha(path), mode)
-    prefix = f'Darkwatch-Darker-Edition-{windows_package.VERSION}-Linux-Proton-Experimental/'
+    label = '-Private-Online' if private_online else ''
+    prefix = f'Darkwatch-Darker-Edition-{windows_package.VERSION}{label}-Linux-Proton-Experimental/'
     for name, (path, digest, mode) in members.items():
         windows_package.safe_relative(name)
         if path.is_symlink() or not path.is_file() or windows_package.sha(path) != digest:
@@ -63,13 +64,13 @@ def package(windows, wrapper, output):
             with archive.extractfile(entry) as source:
                 if hashlib.file_digest(source, 'sha256').hexdigest() != digest or entry.mode != mode:
                     raise ValueError('Archived member failed verification: ' + entry.name)
-    if seen != set(expected) or windows_package.verify(windows) != verified:
+    if seen != set(expected) or windows_package.verify(windows, private_online) != verified:
         raise ValueError('Archive is incomplete or source package changed')
     return dict(status='pass', version=windows_package.VERSION, archive=output.name,
                 bytes=output.stat().st_size, sha256=windows_package.sha(output),
                 entries=len(expected), files={name: digest for name, (digest, _) in expected.items()},
                 original_disc_files_included=False, installed_data_included=False,
-                experimental=True, linux_gameplay_verified=False)
+                experimental=True, private_online=private_online, linux_gameplay_verified=False)
 
 
 def main():
@@ -78,10 +79,11 @@ def main():
     parser.add_argument('--wrapper', type=Path, default=ROOT / 'launcher/linux')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--audit', type=Path, required=True)
+    parser.add_argument('--private-online', action='store_true')
     args = parser.parse_args()
     if args.audit.exists():
         parser.error('Preserve the previous audit; choose a new output')
-    result = package(args.windows_package, args.wrapper, args.output)
+    result = package(args.windows_package, args.wrapper, args.output, args.private_online)
     args.audit.parent.mkdir(parents=True, exist_ok=True)
     args.audit.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     print(json.dumps({key: value for key, value in result.items() if key != 'files'}, indent=2))

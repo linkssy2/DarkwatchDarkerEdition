@@ -17,9 +17,9 @@ using Microsoft.Win32;
 #if !DIRECT_PLAY
 [assembly: AssemblyTitle("Darkwatch: Darker Edition")]
 [assembly: AssemblyProduct("Darkwatch: Darker Edition")]
-[assembly: AssemblyVersion("0.8.3.0")]
-[assembly: AssemblyFileVersion("0.8.3.0")]
-[assembly: AssemblyInformationalVersion("0.8.3")]
+[assembly: AssemblyVersion("0.8.4.0")]
+[assembly: AssemblyFileVersion("0.8.4.0")]
+[assembly: AssemblyInformationalVersion("0.8.4")]
 #endif
 
 namespace DarkwatchDarkerEdition
@@ -171,6 +171,7 @@ namespace DarkwatchDarkerEdition
             Get<Button>("RepairIsoButton").Click += delegate { ShowSource(true); };
             Get<Button>("SourceBackButton").Click += delegate { ShowSource(false); };
             Get<Button>("UseIsoButton").Click += async delegate { await SelectIso("--use-iso"); };
+            Get<Button>("ImportFilesButton").Click += async delegate { await ImportGameFiles(); };
             Get<Button>("ExtractIsoButton").Click += async delegate { await SelectIso("--import-iso"); };
             Get<Button>("ExistingInstallButton").Click += async delegate { await UseExistingInstall(); };
             Get<Button>("HomeExistingButton").Click += async delegate { await UseExistingInstall(); };
@@ -250,6 +251,17 @@ namespace DarkwatchDarkerEdition
             sourceOpen = show;
             SetButtons();
             Get<Button>(show ? "SourceBackButton" : manageOpen ? "RepairIsoButton" : "ImportButton").Focus();
+        }
+
+        async Task ImportGameFiles()
+        {
+            using (var dialog = new System.Windows.Forms.FolderBrowserDialog {
+                Description = Copy("Select extracted original Xbox game files containing default.xbe. Files will be copied; no ISO is needed.", "Selecciona los archivos originales de Xbox con default.xbe. Se copiarán; no se necesita una ISO."),
+                ShowNewFolderButton = false
+            }) {
+                if (dialog.ShowDialog(new FolderDialogOwner(window)) == System.Windows.Forms.DialogResult.OK)
+                    await Run("--import-game-files", dialog.SelectedPath);
+            }
         }
 
         async Task UseExistingInstall()
@@ -445,6 +457,7 @@ namespace DarkwatchDarkerEdition
             Get<CheckBox>("EnhancedContent").Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
             Get<CheckBox>("EnhancedContent").IsEnabled = !busy;
             Get<Button>("UseIsoButton").IsEnabled = !busy;
+            Get<Button>("ImportFilesButton").IsEnabled = !busy;
             Get<Button>("ExtractIsoButton").IsEnabled = !busy;
             Get<Button>("ExistingInstallButton").IsEnabled = !busy;
             Get<Button>("RepairIsoButton").IsEnabled = !busy;
@@ -489,6 +502,8 @@ namespace DarkwatchDarkerEdition
             Get<TextBlock>("SourceTitle").Text = Copy("SELECT GAME", "SELECCIONAR JUEGO");
             Get<Button>("SourceBackButton").Content = Copy("← BACK", "← VOLVER");
             Get<Button>("UseIsoButton").Content = Copy("USE ISO DIRECTLY", "USAR ISO DIRECTAMENTE");
+            Get<Button>("ImportFilesButton").Content = Copy("IMPORT EXTRACTED GAME FILES", "IMPORTAR ARCHIVOS EXTRAÍDOS");
+            Get<TextBlock>("ImportFilesHint").Text = Copy("Copy original Xbox game files from a folder. No ISO needed.", "Copia los archivos originales de Xbox desde una carpeta. No requiere ISO.");
             Get<Button>("ExtractIsoButton").Content = Copy("IMPORT ONCE", "IMPORTAR UNA VEZ");
             Get<TextBlock>("UseIsoHint").Text = Copy("Play from your Xbox ISO. Keep the ISO in place for future launches.", "Juega desde tu ISO de Xbox. Consérvala en su ubicación para iniciar el juego.");
             Get<TextBlock>("ExtractIsoHint").Text = Copy("Copy the game files once. The ISO can be removed after setup.", "Copia los archivos del juego una vez. Puedes eliminar la ISO después de la instalación.");
@@ -623,7 +638,7 @@ namespace DarkwatchDarkerEdition
                 // A private per-job token cannot cancel another open launcher's operation.
                 if (action != "--status") Directory.CreateDirectory(installRoot);
                 cancelFile = action == "--status" ? null : Path.Combine(installRoot, ".cancel-" + Guid.NewGuid().ToString("N"));
-                var profile = !installed && (action == "--use-iso" || action == "--import-iso")
+                var profile = !installed && (action == "--use-iso" || action == "--import-iso" || action == "--import-game-files")
                     ? (Get<CheckBox>("EnhancedContent").IsChecked == true ? "enhanced" : "original") : null;
                 var info = SetupProcess.Create(package, installRoot, action, argument, cancelFile, profile);
                 SetButtons();
@@ -661,7 +676,7 @@ namespace DarkwatchDarkerEdition
                 if (failed && action == "--status") freshStatus = false;
                 Get<ProgressBar>("Progress").IsIndeterminate = false;
                 if (failed && previousInstallation != null) ApplyState(previousInstallation);
-                if (!failed && (action == "--use-iso" || action == "--import-iso" || action == "--use-installation")) { sourceOpen = false; manageOpen = false; }
+                if (!failed && (action == "--use-iso" || action == "--import-iso" || action == "--import-game-files" || action == "--use-installation")) { sourceOpen = false; manageOpen = false; }
                 SetButtons();
                 if (closing) window.Close();
             }

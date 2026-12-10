@@ -19,7 +19,7 @@ constexpr std::array<ArchivePin, 3> kDevTestRoomArchives{{
 constexpr std::string_view kDevTestRoomFixture = "7ddfccd3cc2cf3510dbcedfa947a11d153166aee3f9a1b7e99bd35d579fd3c91";
 #endif
 constexpr std::array<ArchivePin, 3> kCharacterArchives{{
-    {"D:\\packfile.pck", 227357669, "a7915d4e4943bed000037805bbe218489cb7d35c06b3d175b0c60021295a49d2"},
+    {"D:\\packfile.pck", 228273125, "bcdaaffe50365f2bc32547013692c3a50e12a1e02d565e222ddedb47d7b0f025"},
     {"D:\\LvlSingl.pck", 3075369539, "67da45ae289957c14485b35932e09756a05500d7cac88759c3bda59aa27c1fb3"},
     {"D:\\audio.pck", 152450452, "fb164929befb6a333802863557c4a9d9544ad525c7cd8b7877b3f724fb896081"},
 }};
@@ -144,6 +144,26 @@ constexpr auto kOnline080BattleArchives = [] {
     pins[1].sha256 = "f951a24f5ec9ad305a2ca1adabbea238b2386c604dc9324a715eef9d101ecaf8";
     return pins;
 }();
+constexpr auto kOnlineCombatArchives = [] {
+    auto pins = kOnline080BattleArchives;
+    pins[1].size = 3075162691;
+    pins[1].sha256 = "4e51ca3cb0ecc7e2d0fd695f51c32d58389fdf0c489016613a28bffb14b859f7";
+    return pins;
+}();
+constexpr auto kOnlineBoneyardArchives = [] {
+    auto pins = kOnlineCombatArchives;
+    pins[0].size = 228187109;
+    pins[0].sha256 = "6140f5f2ea9ede038263435b6909518c772f8447d5474d0c09ea8b7366a24c88";
+    pins[1].size = 3075238467;
+    pins[1].sha256 = "8a79309f45b24b506f2dea63eea9c03e4b5aa8ec9732c78c796aa371e87acf38";
+    return pins;
+}();
+constexpr auto kOnlineEquipmentArchives = [] {
+    auto pins = kOnlineBoneyardArchives;
+    pins[0].size = 229125093;
+    pins[0].sha256 = "b8a6297b29bfc32b2c919789fce2e80cffcf1d54063bc9ee454b18e055676388";
+    return pins;
+}();
 constexpr auto kOnlineBattleArchives = [] {
     auto pins = kCharacterArchives;
     pins[0].size = 144958753;
@@ -195,6 +215,12 @@ const std::array<ArchivePin, 3>& AdmittedArchives() {
 #ifndef XBE_RELEASE
     // The bounded runner admits this exact private fixture; normal builds never accept it.
     const char* fixture = std::getenv("DARKWATCH_ONLINE_NPC_FIXTURE");
+    if (fixture && std::string_view(fixture) == "970401fd2eff7f8c0f2030da4ec6381425733806da4e9ba0e48b48e3be721232")
+        return kOnlineEquipmentArchives;
+    if (fixture && std::string_view(fixture) == "87641d736a79a998e03b945e5b6ef1962424e33200cee0f3c743a1be6229fc77")
+        return kOnlineBoneyardArchives;
+    if (fixture && std::string_view(fixture) == "fde7aa7c8da85e8702fc26f00611da6a97499ed58d6271dc921c0dd5b8e41fb4")
+        return kOnlineCombatArchives;
     if (fixture && std::string_view(fixture) == "17b425430ca787b599e04a4d2e8d38d8697ea78be50ad9d0f2dc59c7cb52ebb0")
         return kOnline080BattleArchives;
     if (fixture && std::string_view(fixture) == "7a0e09bbecf60bf4b0a15160fe955792e2b328a766d5496633304d17e1f50c9c")
@@ -305,7 +331,7 @@ bool CampaignFeedbackReady() {
 
 bool DarkwatchOriginalContentReady() {
     constexpr std::array<ArchivePin, 3> pins{{
-        {"D:\\packfile.pck", 110109318, "4eb33149939efc9509620887383de8d551f6bca74935dadd52b6e26ac064a21a"},
+        {"D:\\packfile.pck", 110841601, "8e62822bed0a3367fe0311d89dc74b4abdf6f0e5e3e74182b960656e0240c3ac"},
         {"D:\\LvlSingl.pck", 207954159, "97501a9a49d434f657d924b49852e3ec1d5e6e023b8bb28dbcda749b816567de"},
         {"D:\\audio.pck", 137741272, "ffa551a20dbe3abf0eb6359011fe62a693f7f8b67822920f2bb9d31fe77c2d43"},
     }};

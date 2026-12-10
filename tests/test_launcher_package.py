@@ -23,6 +23,34 @@ SPEC.loader.exec_module(package)
 
 
 class LauncherPackageTests(unittest.TestCase):
+    def test_built_runtime_crt_imports_are_bundled(self):
+        reader = package.VS / 'VC/Tools/Llvm/x64/bin/llvm-readobj.exe'
+        runtime = ROOT / 'build/xbexbe-release/darkwatch_xbe.exe'
+        if not reader.is_file() or not runtime.is_file():
+            self.skipTest('Requires the built release runtime and LLVM import reader')
+        result = subprocess.run([str(reader), '--coff-imports', str(runtime)],
+                                capture_output=True, text=True, timeout=15, check=True)
+        imports = {name.lower() for name in re.findall(r'Name: ([^\s]+)', result.stdout)
+                   if name.lower().startswith(('msvcp', 'vcruntime', 'concrt'))}
+        self.assertTrue(imports)
+        self.assertLessEqual(imports, set(package.CRT_FILES))
+        self.assertTrue(all((package.CRT / name).is_file() for name in imports))
+
+    def test_private_runtime_requires_explicit_separate_packaging(self):
+        with patch.object(package, 'hd_sources', return_value={}):
+            release = package.sources()
+            private = package.sources(True)
+        self.assertIn('payload/online_setup.py', release)
+        self.assertIn('payload/online_setup.py', private)
+        self.assertEqual(private['payload/runtime/darkwatch_xbe.exe'], ROOT / 'build/xbexbe/darkwatch_xbe.exe')
+        self.assertEqual(release['payload/runtime/darkwatch_xbe.exe'], ROOT / 'build/xbexbe-release/darkwatch_xbe.exe')
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            (output / 'package-manifest.json').write_text(json.dumps(dict(
+                complete=True, version=package.VERSION, release_profile=package.PRIVATE_PROFILE)))
+            with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                package.verify(output)
+
     def test_release_checker_and_verified_https_runtime_are_packaged(self):
         with patch.object(package, 'hd_sources', return_value={}):
             plan = package.sources()

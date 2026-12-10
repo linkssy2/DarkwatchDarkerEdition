@@ -23,6 +23,7 @@ struct Settings {
     bool original_ui_aspect = false;
     bool vertical_split = false;
     bool first_person_body = true;
+    bool motion_blur = true;
 };
 // Players are zero-based; out-of-range indices use Player One.
 Settings Snapshot(uint32_t player = 0);

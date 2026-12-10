@@ -161,6 +161,8 @@ inline constexpr GermanCopy copy_german[]{
     {"WEAPON FOV", "WAFFENSICHTFELD"},
     {"RETICLE SIZE", "FADENKREUZGRÖSSE"},
     {"0% = off. 100% = original size.", "0% = aus. 100% = Originalgröße."},
+    {"MOTION BLUR", "BEWEGUNGSUNSCHÄRFE"},
+    {"Original frame trails and double-image effect. Off gives a clearer view.", "Originale Nachbilder und Doppelbilder. Aus sorgt für klare Sicht."},
     {"CUTSCENE BORDERS", "ZWISCHENSEQUENZBALKEN"},
     {"FMV SCALING", "VIDEO-SKALIERUNG"},
     {"MENU ASPECT RATIO", "MENÜ-SEITENVERHÄLTNIS"},

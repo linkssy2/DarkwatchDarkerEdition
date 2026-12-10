@@ -2,7 +2,7 @@
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
-#ifndef XBE_RELEASE
+#if !defined(XBE_RELEASE) || defined(DARKWATCH_ONLINE)
 #include <array>
 #include <cstring>
 #include "online_cinematic_resources.h"

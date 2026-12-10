@@ -1,4 +1,5 @@
-param([ValidateSet('Symbols','Recompile','Build')][string]$Stage = 'Build', [switch]$Release)
+param([ValidateSet('Symbols','Recompile','Build')][string]$Stage = 'Build', [switch]$Release, [switch]$PrivateOnline, [switch]$Online)
+if ($Release -and $PrivateOnline) { throw 'Private online integration cannot be a release build.' }
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path $PSScriptRoot -Parent
 $Source = Join-Path $ProjectRoot 'xbexbe'
@@ -112,6 +113,8 @@ try {
         "-DCMAKE_C_COMPILER=$Clang", "-DCMAKE_CXX_COMPILER=$ClangCpp", "-DCMAKE_MAKE_PROGRAM=$Ninja",
         '-DCMAKE_C_FLAGS=-march=x86-64-v2', '-DCMAKE_CXX_FLAGS=-march=x86-64-v2')
     $Configure += "-DDARKWATCH_RELEASE=$($Release.IsPresent.ToString().ToUpperInvariant())"
+    $Configure += "-DDARKWATCH_PRIVATE_ONLINE=$($PrivateOnline.IsPresent.ToString().ToUpperInvariant())"
+    $Configure += "-DDARKWATCH_ONLINE=$($Online.IsPresent.ToString().ToUpperInvariant())"
     if ($Release) {
         # Reuse the pinned, clean dependency checkouts, with a separate object/output tree.
         foreach ($Dependency in @('zydis','tomlplusplus','imgui','sdl3')) {

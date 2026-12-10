@@ -155,6 +155,8 @@
             <TextBlock x:Name="UseIsoHint" Text="Play from your Xbox ISO. Keep the ISO in place for future launches." FontSize="12" TextWrapping="Wrap" Foreground="#B8B7B5" Margin="0,7,0,18"/>
             <Button x:Name="ExtractIsoButton" Content="IMPORT ONCE" Style="{StaticResource Quiet}"/>
             <TextBlock x:Name="ExtractIsoHint" Text="Copy the game files once. The ISO can be removed after setup." FontSize="12" TextWrapping="Wrap" Foreground="#B8B7B5" Margin="0,7,0,18"/>
+            <Button x:Name="ImportFilesButton" Content="IMPORT EXTRACTED GAME FILES" Style="{StaticResource Quiet}"/>
+            <TextBlock x:Name="ImportFilesHint" Text="Copy original Xbox game files from a folder. No ISO needed." FontSize="12" TextWrapping="Wrap" Foreground="#B8B7B5" Margin="0,7,0,18"/>
             <Button x:Name="HomeExistingButton" Content="USE EXISTING INSTALL" Style="{StaticResource Quiet}"/>
             <TextBlock x:Name="ExistingHint" Text="Reuse game files, saves and add-ons from a previous installation." FontSize="12" TextWrapping="Wrap" Foreground="#B8B7B5" Margin="0,7,0,0"/>
           </StackPanel>
@@ -249,7 +251,7 @@
           <Grid Grid.Row="4" Margin="0,10,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="194"/></Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="DARKER EDITION   /   0.8.3" Foreground="#676B72" FontSize="10"/>
+              <TextBlock Text="DARKER EDITION   /   0.8.4" Foreground="#676B72" FontSize="10"/>
               <TextBlock x:Name="ReleaseStatus" Text="Check GitHub for updates" Visibility="Collapsed" Foreground="#B8B7B5" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
             </StackPanel>
             <Grid x:Name="ReleaseActions" Grid.Column="2" Visibility="Collapsed">

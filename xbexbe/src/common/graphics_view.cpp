@@ -7,6 +7,7 @@
 namespace darkwatch::view {
 namespace {
 std::atomic<bool> g_first_person_only{false};
+std::atomic<bool> g_motion_blur{true};
 constexpr uint64_t kViewMask = 0xFFFFFFu;
 constexpr uint64_t kFlagsMask = uint64_t(0xFF) << 56;
 constexpr uint64_t kDefaultView = (uint64_t(100) << 16) | (uint64_t(100) << 8) | 100;
@@ -44,7 +45,7 @@ Settings Unpack(uint64_t value, uint32_t player) {
             ((value >> (48 + (player & 1))) & 1) != 0,
             g_colors[player][0].load(), g_colors[player][1].load(), g_colors[player][2].load(),
             CameraMode((value >> CameraShift(player)) & 3), ((value >> 57) & 1) != 0,
-            ((value >> 56) & 1) != 0, ((value >> (54 + (player & 1))) & 1) != 0};
+            ((value >> 56) & 1) != 0, ((value >> (54 + (player & 1))) & 1) != 0, g_motion_blur.load()};
 }
 void StoreColors(const Settings& settings, uint32_t player) {
     auto& colors = g_colors[player < 4 ? player : 0];
@@ -104,6 +105,7 @@ Settings Snapshot(uint32_t player) {
 void Apply(Settings settings, uint32_t player) {
     player = player < 4 ? player : 0;
     settings = Normalize(settings);
+    g_motion_blur = settings.motion_blur;
     const uint32_t shift = ViewShift(player);
     const uint32_t hud_bit = 48 + (player & 1);
     const uint32_t body_bit = 54 + (player & 1);
@@ -123,6 +125,8 @@ void Apply(Settings settings, uint32_t player) {
 void Load(const void* table) {
     const auto& t = *static_cast<const toml::table*>(table);
     Settings settings;
+    settings.motion_blur = t["motion_blur"].is_boolean() ? t["motion_blur"].value_or(true) : true;
+    g_motion_blur = settings.motion_blur;
     LoadView(t, settings);
     settings.show_fps = t["show_fps"].is_boolean() && t["show_fps"].value_or(false);
     settings.hd_ui = t["hd_ui"].is_boolean() ? t["hd_ui"].value_or(true) : true;
@@ -160,6 +164,7 @@ void Save(void* table) {
     t.insert_or_assign("movie_aspect_fit", settings.movie_aspect_fit);
     t.insert_or_assign("original_ui_aspect", settings.original_ui_aspect);
     t.insert_or_assign("vertical_split", settings.vertical_split);
+    t.insert_or_assign("motion_blur", settings.motion_blur);
     toml::table player2;
     SaveView(player2, Unpack(value, 1));
     t.insert_or_assign("player2_view", std::move(player2));

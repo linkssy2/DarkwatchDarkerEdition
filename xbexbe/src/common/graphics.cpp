@@ -1686,6 +1686,10 @@ void DarkwatchGraphicsUi(double fps) {
     layout.Help("Menus, logos and loading artwork. Gameplay and movies are unchanged.");
     }
     layout.Section("CAMERA");
+    { MenuRow row("MOTION BLUR", layout.Row(), scale);
+    Toggle("##motion_blur", g_view_draft.motion_blur);
+    layout.Help("Original frame trails and double-image effect. Off gives a clearer view.");
+    }
     { MenuRow row("FIELD OF VIEW", layout.Row(), scale);
     int fov = int(g_view_draft.fov_percent);
     if (ImGui::SliderInt("##fov", &fov, 50, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp)) g_view_draft.fov_percent = uint32_t(fov);
@@ -1761,6 +1765,7 @@ void DarkwatchGraphicsUi(double fps) {
         g_view_draft.cutscene_borders = true;
         g_view_draft.show_hud = true;
         g_view_draft.first_person_body = true;
+        g_view_draft.motion_blur = true;
         g_view_draft.reticle_normal_color = g_view_draft.reticle_enemy_color = g_view_draft.reticle_friendly_color = 0x1000000;
     }
     layout.Finish();

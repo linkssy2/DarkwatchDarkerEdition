@@ -16,11 +16,12 @@ REFERENCE = REPO.parent / 'Urban Chaos Riot Response Recompiled'
 PYTHON = REFERENCE / '.tools/python'
 VS = Path('C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools')
 CRT = VS / 'VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT'
-VERSION = '0.8.3'
+VERSION = '0.8.4'
 RELEASE_PROFILE = {'name': 'release-candidate', 'diagnostics': False, 'strict_assets': True}
+PRIVATE_PROFILE = {'name': 'private-online-test', 'diagnostics': True, 'strict_assets': True}
 LAUNCHER = 'Darkwatch Darker Edition.exe'
 DIRECT_PLAY = 'Play Darkwatch.exe'
-CRT_FILES = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+CRT_FILES = ('msvcp140.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
 PYTHON_FILES = ('python.exe', 'pythonw.exe', 'python312.dll', 'python3.dll', 'python312.zip',
                 'vcruntime140.dll', 'vcruntime140_1.dll', '_hashlib.pyd',
                 'libcrypto-3.dll', '_ssl.pyd', 'libssl-3.dll', '_socket.pyd', 'select.pyd', 'unicodedata.pyd',
@@ -46,7 +47,7 @@ Successful installs and updates remove superseded version folders. Unique older
 saves, settings, add-ons and unknown files are kept under GameData/preserved-user-data.
 Failed or cancelled installations keep the previous working version.
 
-Darkwatch: Darker Edition - 0.8.3
+Darkwatch: Darker Edition - 0.8.4
 
 UPDATING FROM 0.8.2
 The 0.8.2 built-in updater cannot accept the new RecompLauncher files. Close the
@@ -286,8 +287,8 @@ def hd_sources():
         'payload/hd_ui/' + name: folder / name for name in sorted(names)}}
 
 
-def sources():
-    runtime = REPO / 'build/xbexbe-release'
+def sources(private_online=False):
+    runtime = REPO / ('build/xbexbe' if private_online else 'build/xbexbe-release')
     plan = {
         'recomplauncher.json': HERE / 'recomplauncher.json',
         'recomplauncher.py': HERE / 'recomplauncher.py',
@@ -316,6 +317,8 @@ def sources():
         'licenses/XboxXBERecomp.txt': REPO / 'third_party/XboxXBERecomp/LICENSE',
         'licenses/XeGTAO.txt': REPO / 'third_party/XboxXBERecomp/runtime/gpu/xegtao/LICENSE',
         'licenses/KawaiiPhysics.txt': REPO / 'licenses/KawaiiPhysics.txt',
+        'licenses/RexLiveless-Guide.md': REPO / 'xbexbe/src/common/online_guide/rexliveless/README.md',
+        'licenses/Selawik-OFL.txt': REPO / 'xbexbe/src/common/online_guide/rexliveless/OFL.txt',
         'licenses/XboxXBERecomp-third-party.txt': REPO / 'third_party/XboxXBERecomp/THIRD_PARTY.txt',
         'licenses/HIDAPI-license.txt': REPO / 'build/xbexbe/_deps/sdl3-src/src/hidapi/LICENSE.txt',
         'licenses/HIDAPI-BSD.txt': REPO / 'build/xbexbe/_deps/sdl3-src/src/hidapi/LICENSE-bsd.txt',
@@ -346,6 +349,8 @@ def sources():
     plan.update({'payload/runtime/' + name: CRT / name for name in CRT_FILES})
     plan.update({'payload/python/' + name: PYTHON / name for name in PYTHON_FILES})
     plan.update(hd_sources())
+    plan['payload/campaign_network.py'] = HERE / 'campaign_network.py'
+    plan['payload/online_setup.py'] = HERE / 'online_setup.py'
     return plan
 
 
@@ -370,9 +375,12 @@ def check_texture_catalog(path, build):
         raise ValueError('HD download catalog is stale or invalid; rebuild the optional texture pack.')
 
 
-def check_build(runtime):
-    build = json.loads((REPO / 'build/xbexbe-release/build-manifest.json').read_text(encoding='utf-8'))
-    if build.get('release_profile') != RELEASE_PROFILE:
+def check_build(runtime, private_online=False):
+    directory = 'build/xbexbe' if private_online else 'build/xbexbe-release'
+    build = json.loads((REPO / directory / 'build-manifest.json').read_text(encoding='utf-8'))
+    if private_online and (build.get('private_online') is not True or build.get('release_profile')):
+        raise ValueError('Private package requires the explicitly enabled private online runtime.')
+    if not private_online and build.get('release_profile') != RELEASE_PROFILE:
         raise ValueError('Package requires the quiet release-candidate runtime with strict installed assets.')
     if build.get('experimental_features'):
         raise ValueError('Experimental runtime features cannot be packaged for release.')
@@ -385,8 +393,8 @@ def check_build(runtime):
     return build
 
 
-def check_sources(plan):
-    build = check_build(plan['payload/runtime/darkwatch_xbe.exe'])
+def check_sources(plan, private_online=False):
+    build = check_build(plan['payload/runtime/darkwatch_xbe.exe'], private_online)
     if 'payload/gameplay-hd-catalog.json' in plan:
         check_texture_catalog(plan['payload/gameplay-hd-catalog.json'], build)
     if 'payload/character-catalog.json' in plan:
@@ -522,11 +530,12 @@ def audit(package, expected, forbidden_hashes):
     return files
 
 
-def assemble(output):
+def assemble(output, private_online=False):
     if output.exists():
         raise ValueError('Use a new package directory; previous packages are never overwritten.')
-    plan = sources()
-    runtime_sha = check_sources(plan)
+    plan = sources(private_online)
+    runtime_sha = check_sources(plan, private_online)
+    online_enabled = private_online or check_build(plan['payload/runtime/darkwatch_xbe.exe'], private_online).get('online_enabled') is True
     output.mkdir(parents=True)
     for name, source in plan.items():
         dest = output / name
@@ -538,18 +547,44 @@ def assemble(output):
         dest.write_text(text, encoding='utf-8')
     files = {name: sha(output / name) for name in set(plan) | set(GENERATED)}
     audit(output, files, disc_hashes(output))
-    info = {'version': VERSION, 'complete': False, 'release_profile': RELEASE_PROFILE,
-            'runtime_sha256': runtime_sha, 'files': files}
+    if private_online:
+        note = ('0.8.4 ONLINE CO-OP TEST CANDIDATE - NOT A PUBLIC RELEASE\n\n'
+                'ONLINE PLAY IS EARLY / EXPERIMENTAL AND STILL HAS KNOWN ISSUES.\n'
+                'Expect bugs and synchronization problems; online campaign play is not yet reliable.\n\n'
+                'Online setup is integrated into Multiplayer > Online Co-op or Online Multiplayer.\n'
+                'Select System Link for the current local-network tests.\n'
+                'Known issue: Player Two enemy hits do not register reliably in campaign co-op.\n'
+                'Enemy/event/cutscene and full ragdoll synchronization remain incomplete.\n'
+                'Setup prepares shared campaign NPC/equipment networking for both content choices.\n'
+                'All 18 campaign chapter keys are covered; full campaign gameplay is unverified.\n'
+                'Windows startup and private paired gameplay were tested. This packaged candidate\n'
+                'has not passed fresh-install gameplay or Linux/Proton live acceptance.\n'
+                'Authenticated Xbox Live and separate-PC/internet tests remain deferred.\n'
+                'Bounded diagnostic logging is enabled; no game files or accounts are included.\n'
+                'Use a separate test installation and retain your saves.\n\n')
+        (output / 'README.txt').write_text(note + (output / 'README.txt').read_text(encoding='utf-8'), encoding='utf-8')
+        files['README.txt'] = sha(output / 'README.txt')
+    elif online_enabled:
+        note = ('ONLINE PLAY IS EARLY / EXPERIMENTAL AND STILL HAS KNOWN ISSUES.\n\n'
+                'Online Co-op and Online Multiplayer are available in the Multiplayer menu.\n'
+                'Player Two enemy hits may not register reliably. Enemy, ragdoll, event and\n'
+                'cutscene synchronization remain incomplete. Full campaign parity is unverified.\n'
+                'Authenticated Xbox Live, invitations and internet play remain unverified.\n'
+                'Keep a backup of your saves when testing online play.\n\n')
+        (output / 'README.txt').write_text(note + (output / 'README.txt').read_text(encoding='utf-8'), encoding='utf-8')
+        files['README.txt'] = sha(output / 'README.txt')
+    info = {'version': VERSION, 'complete': False, 'release_profile': PRIVATE_PROFILE if private_online else RELEASE_PROFILE,
+            'online_enabled': online_enabled, 'runtime_sha256': runtime_sha, 'files': files}
     (output / 'package-manifest.json').write_text(json.dumps(info, indent=2) + '\n', encoding='utf-8')
     return info
 
 
-def finalize(output):
+def finalize(output, private_online=False):
     manifest = output / 'package-manifest.json'
     info = json.loads(manifest.read_text(encoding='utf-8'))
     expected = info['files']
-    allowed = set(sources()) | set(GENERATED)
-    if set(expected) != allowed or info.get('complete') or info.get('release_profile') != RELEASE_PROFILE:
+    allowed = set(sources(private_online)) | set(GENERATED)
+    if set(expected) != allowed or info.get('complete') or info.get('release_profile') != (PRIVATE_PROFILE if private_online else RELEASE_PROFILE):
         raise ValueError('Package is not a fresh assembled launcher candidate.')
     for name in (LAUNCHER, DIRECT_PLAY):
         if not (output / name).is_file():
@@ -562,14 +597,17 @@ def finalize(output):
     return info
 
 
-def verify(output):
+def verify(output, private_online=False):
     info = json.loads((output / 'package-manifest.json').read_text(encoding='utf-8'))
-    if not info.get('complete') or info['version'] != VERSION or info.get('release_profile') != RELEASE_PROFILE:
+    if not info.get('complete') or info['version'] != VERSION or info.get('release_profile') != (PRIVATE_PROFILE if private_online else RELEASE_PROFILE):
         raise ValueError('Incomplete launcher package')
-    plan = sources()
+    plan = sources(private_online)
     if set(info['files']) != set(plan) | set(GENERATED) | {LAUNCHER, DIRECT_PLAY}:
         raise ValueError('Package allowlist changed')
-    runtime_sha = check_build(output / 'payload/runtime/darkwatch_xbe.exe')['executable']['sha256']
+    build = check_build(output / 'payload/runtime/darkwatch_xbe.exe', private_online)
+    runtime_sha = build['executable']['sha256']
+    if info.get('online_enabled', False) != (private_online or build.get('online_enabled') is True):
+        raise ValueError('Online feature admission differs from the built runtime.')
     if (info.get('runtime_sha256') != runtime_sha or
             info['files'].get('payload/runtime/darkwatch_xbe.exe') != runtime_sha):
         raise ValueError('Packaged runtime differs from the current build; assemble a new package.')
@@ -580,8 +618,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=('assemble', 'finalize', 'verify'))
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--private-online', action='store_true')
     args = parser.parse_args()
-    result = {'assemble': assemble, 'finalize': finalize, 'verify': verify}[args.action](args.output.resolve())
+    result = {'assemble': assemble, 'finalize': finalize, 'verify': verify}[args.action](args.output.resolve(), args.private_online)
     print(json.dumps({'action': args.action, 'package': str(args.output.resolve()),
                       'files': len(result.get('files', result))}))
 

@@ -120,6 +120,71 @@ std::ofstream f("worker-ran.txt"); f<<"harmless launcher fixture"; return f?0:4;
     def tearDownClass(cls):
         cls.fixture.cleanup()
 
+    def test_extracted_folder_import_profiles_without_iso(self):
+        folder = self.root / "original files"
+        folder.mkdir()
+        for name, data in self.data.items():
+            (folder / name.upper()).write_bytes(data)
+        self.iso.unlink()
+        for profile in ("original", "enhanced"):
+            backend = setup.Setup(self.package, self.root / profile, notify=lambda *a, **kw: None)
+            with patch.object(setup, "require_closed"):
+                result = backend.import_game_files(folder, profile=profile)
+                current = Path(result["install_dir"])
+                record = setup.read_json(current / "install.json")
+                self.assertEqual(record["source_mode"], "extracted")
+                self.assertEqual(record["content_profile"], profile)
+                self.assertNotIn("iso_path", record)
+                self.assertEqual(backend.verify(optional=False), current)
+            for name, data in self.data.items():
+                self.assertEqual((folder / name.upper()).read_bytes(), data)
+
+    def test_extracted_folder_failure_preserves_active_install(self):
+        current = self.install_disc()
+        folder = self.root / "bad files"
+        folder.mkdir()
+        for name, data in self.data.items():
+            (folder / name).write_bytes(data)
+        for invalid in (None, b"x" * len(self.data["audio.pck"])):
+            target = folder / "audio.pck"
+            if invalid is None:
+                target.unlink()
+            else:
+                target.write_bytes(invalid)
+            with patch.object(setup, "require_closed"), self.assertRaises(setup.SetupError):
+                self.backend.import_game_files(folder)
+            self.assertEqual(self.backend.active(), current)
+            self.assertEqual(list((self.install / "versions").iterdir()), [current])
+
+    def test_extracted_folder_replaces_missing_iso_and_preserves_saves(self):
+        previous = self.install_direct()
+        save = previous / "hdd" / "save.dat"
+        save.parent.mkdir(exist_ok=True)
+        save.write_bytes(b"campaign progress")
+        folder = self.root / "extracted"
+        folder.mkdir()
+        for name, data in self.data.items():
+            (folder / name).write_bytes(data)
+        self.iso.unlink()
+        result = self.backend.import_game_files(folder)
+        current = Path(result["install_dir"])
+        self.assertEqual((current / "hdd/save.dat").read_bytes(), b"campaign progress")
+        self.assertEqual(setup.read_json(current / "install.json")["source_mode"], "extracted")
+        self.assertEqual(self.backend.verify(optional=False), current)
+
+    def test_guide_pictures_preserved_without_copying_session_credentials(self):
+        previous = self.root / "old-guide"
+        stage = self.root / "new-guide"
+        previous.mkdir(); stage.mkdir()
+        (previous / "guide-pictures.json").write_text('{"tester": 3}')
+        images = previous / "guide-pictures.json.images"
+        images.mkdir(); (images / "test.rgba").write_bytes(bytes(16384))
+        (previous / "online-session.json").write_text("must not migrate")
+        self.backend.copy_user_data(previous, stage)
+        self.assertEqual((stage / "guide-pictures.json").read_bytes(), (previous / "guide-pictures.json").read_bytes())
+        self.assertEqual((stage / "guide-pictures.json.images/test.rgba").read_bytes(), bytes(16384))
+        self.assertFalse((stage / "online-session.json").exists())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="darkwatch-launcher-test-")
         self.addCleanup(self.temp.cleanup)
@@ -143,7 +208,7 @@ std::ofstream f("worker-ran.txt"); f<<"harmless launcher fixture"; return f?0:4;
         shutil.copyfile(ROOT / "launcher/gameplay_hd.py", self.payload / "gameplay_hd.py")
         shutil.copyfile(ROOT / "launcher/language_pack.py", self.payload / "language_pack.py")
         for name in ('character_animation.py', 'character_archive.py', 'character_workers.py', 'character_assets.py',
-                     'character_repaint.py', 'sewers_ramp.py', 'content_profile.py', 'character_content.py', 'character_update.py', 'character-update.json.gz',
+                     'character_repaint.py', 'sewers_ramp.py', 'content_profile.py', 'campaign_network.py', 'character_content.py', 'character_update.py', 'character-update.json.gz',
                      'character_banshee.py', 'character_campaign.py', 'character_campaign_pose.py', 'character_dropped_clips.py',
                      'character-campaign-angles.json', 'character_boss.py',
                      'character_boss_effects.py', 'character_spectral_hands.py', 'character_hand_seams.py',
@@ -186,6 +251,12 @@ std::ofstream f("worker-ran.txt"); f<<"harmless launcher fixture"; return f?0:4;
         ramps = patch.object(setup.content_profile.sewers_ramp, 'prepare_archive',
                              side_effect=lambda source, target, cancel: target.write_bytes(source.read_bytes()))
         ramps.start(); self.addCleanup(ramps.stop)
+        network = patch.object(setup.content_profile.campaign_network, 'prepare_archive',
+                               side_effect=lambda source, target, profile, cancel: target.write_bytes(source.read_bytes()))
+        network.start(); self.addCleanup(network.stop)
+        network_base = patch.object(setup.content_profile.campaign_network, 'BASE_PACKS',
+                                    {'original': characters.INSTALLED['packfile.pck']})
+        network_base.start(); self.addCleanup(network_base.stop)
         original = patch.object(setup.content_profile, 'ORIGINAL', dict(characters.INSTALLED))
         original.start(); self.addCleanup(original.stop)
         catalog = patch.object(characters, 'catalog', return_value={'originals': {
@@ -1563,7 +1634,7 @@ std::ofstream f("worker-ran.txt"); f<<"harmless launcher fixture"; return f?0:4;
 
     def test_repair_keeps_saves_bindings_cache_and_retires_prior_version(self):
         first = self.install_disc()
-        user = {setup.SETTINGS: b"latest wheel binding", "hdd/E/save.dat": b"progress", "hdd2/E/save.dat": b"player2", "cache/shader.bin": b"cache"}
+        user = {setup.SETTINGS: b"latest wheel binding", "hdd/E/save.dat": b"progress", "hdd2/E/save.dat": b"player2", "cache/shader.bin": b"cache", "online/console.txt": b"synthetic per-install identity"}
         for name, data in user.items():
             path = first / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1924,6 +1995,22 @@ std::ofstream f("worker-ran.txt"); f<<"harmless launcher fixture"; return f?0:4;
         with self.assertRaisesRegex(setup.SetupError, "artwork package is incomplete"):
             backend.import_iso(self.iso, profile="enhanced")
 
+    def test_private_profile_requires_verified_online_setup(self):
+        metadata = self.package / 'package-manifest.json'
+        value = json.loads(metadata.read_text())
+        value['release_profile'] = setup.PRIVATE_PROFILE
+        online = self.payload / 'online_setup.py'
+        online.write_bytes(b'# synthetic online setup')
+        metadata.write_text(json.dumps(value))
+        with self.assertRaisesRegex(setup.SetupError, 'missing or damaged'):
+            setup.Setup(self.package, self.install)
+        value['files']['payload/online_setup.py'] = sha(online.read_bytes())
+        metadata.write_text(json.dumps(value))
+        self.assertTrue(setup.Setup(self.package, self.install).private_online)
+        online.write_bytes(b'changed')
+        with self.assertRaisesRegex(setup.SetupError, 'missing or damaged'):
+            setup.Setup(self.package, self.install)
+
     def test_worker_crash_reports_recoverable_launcher_error(self):
         with patch.object(setup, 'Setup', return_value=self.backend), \
                 patch.object(self.backend, 'import_iso', side_effect=setup.BrokenExecutor('worker failed')), \
@@ -1967,3 +2054,4 @@ std::ofstream f("worker-ran.txt"); f<<"harmless launcher fixture"; return f?0:4;
 
 if __name__ == "__main__":
     unittest.main()
+

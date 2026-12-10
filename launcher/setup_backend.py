@@ -76,8 +76,9 @@ def managed_root():
 CAMPAIGN_BUILDS = {'b96f88fd964f149c11915794a595f9597ab29a8209166d54d4f05a5cc2bf3c04': {'packfile.pck': (199254290, '7f520632e0f2ceac93b3d0cccdf91af8011907d399ae85dec01e2c3c6fe68a83'), 'LvlSingl.pck': (3012989507, '0afa41525e9983e6df7580b27caba1824f4a0c8a23a5030abc0422fa14e58f94'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'd5880fb87e6f12dab0faeb5f5a1b2b9f8fa53df304624ed7a17885df3688ad37': {'packfile.pck': (200704954, '656c752a29c0dfa52bfb557f911a40233ef53c13bdaa67b56c6b38ffbf3b38df'), 'LvlSingl.pck': (3045288515, '6553332771df115b726b9e2b7d3dba2f7a24ae59134f3cfdb41ca0f886eb1692'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'dcddfb265d8578e3dedb9651db05dd2681c192ec3cd8cbb40f666a24869749c4': {'packfile.pck': (200704954, 'a414e23dae485790f1aba7e36e63746c0f7cb6eb66a69ca0861db705d8146719'), 'LvlSingl.pck': (3045288515, 'a2724db84e595461b5ed4c2e35613fb925f2cdf6233692c9e1859e6f96cf6f9f'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'e918d35dc34a1e6718af978828dff8ea32efe5dcf7f2f556c073f33c8b5e26cf': {'packfile.pck': (200704954, '5204b0dce560336ba80cb65d6dfc4e73a0504f73d5742dc2c6e837c03f215fac'), 'LvlSingl.pck': (3045288515, '797f73cab89874e431ea94996b158b19afa77eb940e03c3266ab9079e2b07bfb'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, '5eefd4a5a7406b2d30b5ff0ddec8d31e8eaf2151d966a5e2b06c0481883cadbe': {'packfile.pck': (200704954, '02774c265a1f838adf99db7ee946b59695ac6d6638e86c4b3b6db3179e848907'), 'LvlSingl.pck': (3045288515, '7d81366ee928f4db9e328a47ce42b9057378656a71059f586e15d85591ea7631'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, '4a2be3fee76f967a76f98c5c3ce8bba48ba133f4130f0a230d4d2e7304180646': {'packfile.pck': (200442226, '3736a8837f9d36e83216aae940118a7944d19e81b9a30794f7799779fe6b9206'), 'LvlSingl.pck': (3031343683, '19bf1ec7de1dd65eaee13c98fef01aebb6c48fe496c7ec1214309fa3c6514ed6'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'ed8ca59ef3abb0c3cb5ecece02d15379d9ce9f594bf0692acb90a34a21d287cc': {'packfile.pck': (200442226, '02bef06ae69fb66e6358d16fef1eeb494060ad1da7f23b2e951c8c2392092067'), 'LvlSingl.pck': (3031343683, '6d93ed66a681d77987736a69cc53ac2df2dc9372104022243a492eb57a04d0e4'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}}
 
 DISC_SOURCE = "disc-source.toml"
-PACKAGE_VERSION = "0.8.3"
+PACKAGE_VERSION = "0.8.4"
 RELEASE_PROFILE = {"name": "release-candidate", "diagnostics": False, "strict_assets": True}
+PRIVATE_PROFILE = {"name": "private-online-test", "diagnostics": True, "strict_assets": True}
 # Maximum time without a completed shader, not a limit on the whole preparation.
 SHADER_PREPARE_TIMEOUT = 15 * 60
 VERIFIED_FILES = ".verified-files.json"
@@ -300,7 +301,9 @@ class Setup:
         manifest = read_json(self.package / "package-manifest.json")
         if manifest.get("complete") is not True or manifest.get("version") != PACKAGE_VERSION:
             raise SetupError("This launcher package is incomplete or incompatible. Extract a fresh complete package.")
-        if manifest.get("release_profile") != RELEASE_PROFILE:
+        self.private_online = manifest.get("release_profile") == PRIVATE_PROFILE
+        self.online_enabled = self.private_online or manifest.get("online_enabled") is True
+        if not self.private_online and manifest.get("release_profile") != RELEASE_PROFILE:
             raise SetupError("This package does not contain the required release runtime.")
         self.files = manifest.get("files")
         if not isinstance(self.files, dict) or not self.files:
@@ -309,13 +312,17 @@ class Setup:
             safe_path(self.package, path)
             if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
                 raise SetupError("Invalid package checksum.")
+        if self.online_enabled:
+            online = safe_path(self.package, 'payload/online_setup.py')
+            if self.files.get('payload/online_setup.py') != self.digest(online):
+                raise SetupError('Online setup is missing or damaged.')
         self.package_sha256 = self.digest(self.package / "package-manifest.json")
         self.artwork_sha256 = hashlib.sha256(json.dumps({path: digest for path, digest in self.files.items()
             if path.startswith("payload/hd_ui/") or path == "payload/runtime/darkwatch_hd_ui_builder.exe"},
             sort_keys=True).encode()).hexdigest()
         for path in ("payload/supported-disc.json", "payload/intake.py", "payload/bonus_content.py", "payload/installed_source.py",
                      "payload/gameplay_hd.py", "payload/gameplay-hd-catalog.json", "payload/hd_ui/overrides.toml",
-                     "payload/content_profile.py", "payload/character_content.py", "payload/character_update.py", "payload/character-update.json.gz",
+                     "payload/content_profile.py", "payload/campaign_network.py", "payload/character_content.py", "payload/character_update.py", "payload/character-update.json.gz",
                      "payload/character_banshee.py", "payload/character_campaign.py", "payload/character_campaign_pose.py",
                      "payload/character_dropped_clips.py", "payload/character-campaign-angles.json",
                      "payload/character_animation.py", "payload/character_assets.py",
@@ -1004,7 +1011,7 @@ class Setup:
             return
         for path in previous.iterdir():
             # Historical diagnostics remain in the retained old version, not the new install.
-            if path.name != SETTINGS and path.name != "cache" and not re.fullmatch(r"hdd\d*", path.name):
+            if path.name not in (SETTINGS, "cache", "online", "guide-pictures.json", "guide-pictures.json.images") and not re.fullmatch(r"hdd\d*", path.name):
                 continue
             source = safe_path(previous, path.name)
             if source.is_dir():
@@ -1354,7 +1361,37 @@ class Setup:
             return self.update()
         return self.status()
 
-    def import_iso(self, iso, direct=False, profile=None):
+    def import_game_files(self, folder, profile=None):
+        return self.import_iso(folder, profile=profile, extracted=True)
+
+    def read_game_files(self, folder, target):
+        folder = safe_path(folder.parent, folder.name)
+        if not folder.is_dir():
+            raise SetupError("Choose the extracted Xbox game folder containing default.xbe.")
+        entries = {}
+        for path in folder.iterdir():
+            key = path.name.casefold()
+            if key in entries:
+                raise SetupError("Duplicate extracted game filename: " + path.name)
+            entries[key] = path.name
+        for index, item in enumerate(self.assets):
+            self.check_cancel()
+            name = item["path"]
+            actual = entries.get(name.casefold())
+            if actual is None:
+                raise SetupError("Missing original game file: " + name)
+            source = safe_path(folder, actual)
+            if not source.is_file() or source.stat().st_size != item["size"]:
+                raise SetupError("Unsupported original game file: " + name)
+            destination = safe_path(target, name)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            self.notify("progress", "Importing original game file: " + name, percent=int(index * 85 / len(self.assets)))
+            self.copy_file(source, destination)
+            if self.digest(destination) != item["sha256"]:
+                raise SetupError("Original game file verification failed: " + name)
+            self.remember_verified(destination, item["sha256"])
+
+    def import_iso(self, iso, direct=False, profile=None, *, extracted=False):
         iso = Path(iso).absolute()
         require_closed()
         self.notify("progress", "Preparing your game", percent=0, preparing=True)
@@ -1380,32 +1417,36 @@ class Setup:
         stage.mkdir()
         committed = False
         try:
-            with iso.open("rb") as source:
-                original_stat = os.fstat(source.fileno())
-                original_identity = file_identity(source)
-                offset, entries = self.find_volume(source, original_stat.st_size)
-                # Streamed archive conversion retains its input until the next
-                # output is verified, in addition to the final staged files.
-                names = self.iso_preparation_names() if direct else {item["path"] for item in self.assets}
-                if direct and profile == "original":
-                    names.discard("LvlMulti.pck")
-                needed = (sum(f["size"] for f in self.assets if f["path"] in names) +
-                          sum(size for size, _ in content.values()) +
-                          max(size for size, _ in content.values()) + 512 * 1024 * 1024)
-                if previous and safe_path(previous, gameplay_hd.DIRECTORY).exists():
-                    needed += self.hd_catalog.total
-                for language in language_pack.DISC_LANGUAGES:
-                    catalog = self.disc_catalog(language)
-                    if previous and catalog and safe_path(previous, catalog.directory).exists():
-                        needed += sum(row["size"] for row in catalog.files.values())
-                portuguese = getattr(self, "portuguese_catalog", None)
-                if previous and portuguese and safe_path(previous, portuguese.directory).exists():
-                    needed += sum(row["size"] for row in portuguese.files.values())
-                if shutil.disk_usage(self.root).free < needed:
-                    raise SetupError(f"Not enough free space. Keep at least {needed / (1024 ** 3):.1f} GB free for installation, plus space for your saved data and cache.")
-                self.read_iso_files(source, entries, stage / "assets", names, verify_all=True)
-                if original_identity != file_identity(source):
-                    raise SetupError("The source ISO changed during import. Please retry with an unchanged file.")
+            # Streamed archive conversion retains its input until the next
+            # output is verified, in addition to the final staged files.
+            names = self.iso_preparation_names() if direct else {item["path"] for item in self.assets}
+            if direct and profile == "original":
+                names.discard("LvlMulti.pck")
+            needed = (sum(f["size"] for f in self.assets if f["path"] in names) +
+                      sum(size for size, _ in content.values()) +
+                      max(size for size, _ in content.values()) + 512 * 1024 * 1024)
+            if previous and safe_path(previous, gameplay_hd.DIRECTORY).exists():
+                needed += self.hd_catalog.total
+            for language in language_pack.DISC_LANGUAGES:
+                catalog = self.disc_catalog(language)
+                if previous and catalog and safe_path(previous, catalog.directory).exists():
+                    needed += sum(row["size"] for row in catalog.files.values())
+            portuguese = getattr(self, "portuguese_catalog", None)
+            if previous and portuguese and safe_path(previous, portuguese.directory).exists():
+                needed += sum(row["size"] for row in portuguese.files.values())
+            if shutil.disk_usage(self.root).free < needed:
+                raise SetupError(f"Not enough free space. Keep at least {needed / (1024 ** 3):.1f} GB free for installation, plus space for your saved data and cache.")
+            if extracted:
+                offset = 0
+                self.read_game_files(iso, stage / "assets")
+            else:
+                with iso.open("rb") as source:
+                    original_stat = os.fstat(source.fileno())
+                    original_identity = file_identity(source)
+                    offset, entries = self.find_volume(source, original_stat.st_size)
+                    self.read_iso_files(source, entries, stage / "assets", names, verify_all=True)
+                    if original_identity != file_identity(source):
+                        raise SetupError("The source ISO changed during import. Please retry with an unchanged file.")
             source_record = dict(source_mode="extracted")
             if direct:
                 source_record = dict(source_mode="iso", iso_path=str(iso),
@@ -1498,7 +1539,7 @@ class Setup:
             return dict(installed=True, ready=True, update_available=False, install_dir=str(stage), hd_textures_installed=self.hd_status(stage),
                         **self.source_status(stage), **self.language_status(stage),
                         message=("Darkwatch is ready. Keep the selected ISO available; only prepared resources were copied."
-                                 if direct else "Darkwatch: Darker Edition is installed. Your original ISO was not changed."))
+                                 if direct else "Darkwatch: Darker Edition is installed. No ISO is needed; your source files were not changed."))
         finally:
             if not committed:
                 checked = safe_path(versions, version)
@@ -1526,6 +1567,9 @@ class Setup:
         self.check_cancel()
         require_closed()
         environment = game_environment()
+        if self.online_enabled:
+            import online_setup
+            online_setup.prepare(current, environment)
         if self.skip_intro():
             environment["DARKWATCH_SKIP_INTRO"] = "1"
         if self.diagnostic_logging():
@@ -1563,6 +1607,7 @@ def main(argv=None):
     parser.add_argument("--launcher-pid", type=int)
     parser.add_argument("--platform", choices=("windows", "linux"), default="windows")
     parser.add_argument("--auto-iso-folder", type=Path, help="on first Play, prepare one ISO from this folder")
+    action.add_argument("--import-game-files", type=Path)
     action.add_argument("--import-iso", type=Path)
     action.add_argument("--use-iso", type=Path)
     action.add_argument("--use-installation", type=Path)
@@ -1613,7 +1658,9 @@ def main(argv=None):
             emit("result", **result, percent=100)
             return 0
         with exclusive(setup.root):
-            if args.import_iso:
+            if args.import_game_files:
+                result = setup.import_game_files(args.import_game_files, profile=args.content_profile)
+            elif args.import_iso:
                 result = setup.import_iso(args.import_iso, profile=args.content_profile)
             elif args.use_iso:
                 result = setup.use_iso(args.use_iso, profile=args.content_profile)

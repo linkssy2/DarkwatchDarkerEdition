@@ -192,7 +192,7 @@ namespace DarkwatchDarkerEdition
             string args = "-B " + Quote(backend) + " --package " + Quote(package) + " --install-root " + Quote(installRoot) + " " + action;
             if (argument != null) args += " " + Quote(argument);
             if (contentProfile != null) {
-                if ((action != "--use-iso" && action != "--import-iso") || (contentProfile != "original" && contentProfile != "enhanced"))
+                if ((action != "--use-iso" && action != "--import-iso" && action != "--import-game-files") || (contentProfile != "original" && contentProfile != "enhanced"))
                     throw new ArgumentException("Invalid fresh-install content choice.");
                 args += " --content-profile " + contentProfile;
             }

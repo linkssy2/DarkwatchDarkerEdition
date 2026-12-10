@@ -161,6 +161,8 @@ inline constexpr PortugueseCopy copy_portuguese[]{
     {"WEAPON FOV", "CAMPO DE VISÃO DA ARMA"},
     {"RETICLE SIZE", "TAMANHO DO RETÍCULO"},
     {"0% = off. 100% = original size.", "0% = desativado. 100% = tamanho original."},
+    {"MOTION BLUR", "DESFOQUE DE MOVIMENTO"},
+    {"Original frame trails and double-image effect. Off gives a clearer view.", "Rastros e imagens duplas originais. Desative para uma visão mais nítida."},
     {"CUTSCENE BORDERS", "BORDAS DAS CENAS"},
     {"FMV SCALING", "ESCALA DOS VÍDEOS"},
     {"MENU ASPECT RATIO", "PROPORÇÃO DO MENU"},

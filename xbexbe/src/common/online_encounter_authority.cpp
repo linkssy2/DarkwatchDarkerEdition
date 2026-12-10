@@ -2,8 +2,10 @@
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
-#ifndef XBE_RELEASE
+#if !defined(XBE_RELEASE) || defined(DARKWATCH_ONLINE)
+#include "campaign_npc_names.h"
 #include <cstring>
+#include <initializer_list>
 
 extern bool DarkwatchOnlineCampaignLoadContext(const X86Context&, const uint8_t*,
                                               uint32_t&, uint32_t&, uint32_t&, uint32_t&);
@@ -30,13 +32,21 @@ bool Name(const uint8_t* base, uint32_t token, const char* text) {
 uint32_t ClientHostOwner(const X86Context& ctx, uint8_t* base) {
     uint32_t game = 0, session = 0, local = 0, remote = 0;
     if (!DarkwatchOnlineCampaignLoadContext(ctx, base, game, session, local, remote) ||
-        Word(base, uint64_t(Word(base, 0x4ACFBC)) + 8) != 5 ||
-        !Name(base, Word(base, game), "WrongTrain")) return false;
+        Word(base, uint64_t(Word(base, 0x4ACFBC)) + 8) != 5) return false;
+    bool chapter = false;
+    for (const auto name : darkwatch::campaign::kChapters)
+        chapter |= Name(base, Word(base, game), name);
+    if (!chapter) return 0;
     X86Context call = ctx;
     return (kernel::CallGuest(call, 0x186A30, {}) & 255) == 2 ? remote : 0;
 }
 bool EnrolledNames(const uint8_t* base, uint32_t type, uint32_t name) {
-    // shortcut: only the authored opening encounter; enroll later encounters after their event audit.
+    for (const auto candidate : darkwatch::campaign::kNpcTemplates)
+        if (Name(base, type, candidate)) return true;
+    for (const auto candidate : {"DwOnlineCampaignReaper", "DwOnlineCampaignGunslinger",
+             "DwOnlineCampaignRifleman", "DwOnlineCampaignAgentCassidy"})
+        if (Name(base, type, candidate)) return true;
+    // The retained train proof keeps its original instance restrictions.
     return (Name(base, type, "DwOnlineProofReaper") &&
             (Name(base, name, "IntroReaper") || Name(base, name, "BattleReaper1") || Name(base, name, "BattleReaper2"))) ||
            (Name(base, type, "DwOnlineProofRegulator") &&

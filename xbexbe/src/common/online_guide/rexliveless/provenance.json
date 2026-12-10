@@ -1,0 +1,13 @@
+{
+  "repository": "SolarCookies/RexLiveless",
+  "revision": "885cab97685306890e28e174b33371b2453895a4",
+  "upstream": {
+    "src/ui.cpp": "5228323c4d90d28b5c54f785324ab373ab4b7405ab54d2e06758a2ee6ef13854",
+    "src/ui.h": "3690dfd5971664bb3853bd01d5ae1b772574f1589b2179a3b02b1d54b4c678a0",
+    "src/guide_common.h": "0b6e099b3d8b22074d8c36221cd1c1599bef735a891209d3dd324ec372f0b066",
+    "src/guide_draw.cpp": "2f6fad4e46318f82953b59c29dd5a2600692a7637713098f28e78c235ce5f6f8",
+    "src/guide_draw_list.cpp": "2b64ff797c8e9354d4af3d472827b2075ed45bd7f8e7babd2e224403b895859f",
+    "README.md": "671ec12f2f37d833f422eeed2b87f7f82832a783486af8a86fae822076dc0271"
+  },
+  "code_license": "No root LICENSE present; README explicitly describes embedding; public redistribution review pending"
+}

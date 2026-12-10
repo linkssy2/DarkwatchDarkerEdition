@@ -3,8 +3,11 @@
 #include "cpu/x86_context.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+#include "online_lobby.h"
+#endif
 
-#ifndef XBE_RELEASE
+#if !defined(XBE_RELEASE) || defined(DARKWATCH_ONLINE)
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,7 +19,12 @@ X86_EXTERN_FUNC(__imp__sub_001C2FB9);
 X86_EXTERN_FUNC(__imp__sub_001C2FD4);
 
 namespace {
-constexpr uint32_t kMagic = 0x44574350, kVersion = 2, kUnknown = ~0u;
+constexpr uint32_t kMagic = 0x44574350, kUnknown = ~0u;
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+constexpr uint32_t kVersion=4,kWords=11;
+#else
+constexpr uint32_t kVersion=2,kWords=7;
+#endif
 struct Selection {
     uint32_t session = 0, game = 0, local = 0, peer = 0;
     unsigned ordinal = 0;
@@ -24,6 +32,7 @@ struct Selection {
     bool dirty = false;
 };
 Selection selection;
+bool agreement_failed = false;
 struct Pending { uint32_t session = 0, peer = 0, choice = kUnknown, ack = kUnknown; } pending;
 bool Span(const uint8_t* base, uint64_t at, uint32_t size) {
     if (base != kernel::g_base || !at || !size || at + size > (uint64_t(1) << 32)) return false;
@@ -51,6 +60,12 @@ bool Context(const X86Context& ctx, const uint8_t* base) {
     // shortcut: private diagnostic abort; expose this as a lobby error before public online play.
     std::_Exit(3);
 }
+void Reject(uint32_t reason, uint32_t value) {
+    if (!agreement_failed)
+        DarkwatchOnlineEventRecord("campaign-character-rejected", reason, value, selection.session);
+    agreement_failed = true;
+    selection.dirty = false;
+}
 bool Field(const X86Context& ctx, const uint8_t* base, uint32_t& object) {
     if (!DarkwatchOnlineCharacterWireEnabled(ctx, base)) return false;
     object = Word(base, uint64_t(ctx.esp) + 4);
@@ -65,32 +80,43 @@ bool Field(const X86Context& ctx, const uint8_t* base, uint32_t& object) {
     return true;
 }
 void Receive(uint32_t peer, uint32_t choice, uint32_t ack) {
+    if (agreement_failed) return;
     const auto previous = selection.choices[1 - selection.ordinal];
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    const bool editable=darkwatch::lobby::Snapshot().active&&!darkwatch::lobby::Snapshot().locked;
+#else
+    constexpr bool editable=false;
+#endif
     if (!peer || peer == selection.local || (selection.peer && peer != selection.peer) ||
-        choice >= darkwatch::settings::kCharacterCount || (previous != kUnknown && previous != choice) ||
-        (ack != kUnknown && ack != selection.choices[selection.ordinal])) Failed(5, choice);
+        choice >= darkwatch::settings::kCharacterCount || (!editable&&previous != kUnknown && previous != choice) ||
+        (!editable&&ack != kUnknown && ack != selection.choices[selection.ordinal])) { Reject(5, choice); return; }
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    if(previous!=kUnknown&&previous!=choice){selection.acknowledgment=kUnknown;darkwatch::lobby::Invalidate();}
+#endif
     selection.peer = peer; selection.choices[1 - selection.ordinal] = choice;
     // A stale initial publication cannot revoke an acknowledgment already received.
-    if (ack != kUnknown) selection.acknowledgment = ack;
-    selection.dirty |= previous == kUnknown;
+    if (ack != kUnknown && ack==selection.choices[selection.ordinal]) selection.acknowledgment = ack;
+    selection.dirty |= previous != choice;
     DarkwatchOnlineEventRecord("campaign-character-received", choice, ack, peer);
 }
 }
 
 void DarkwatchOnlineCharactersBegin(uint32_t session, uint32_t game, uint32_t local, unsigned ordinal) {
     selection = {};
+    agreement_failed = false;
     DarkwatchOnlineAreaBegin(session, game, ordinal);
-    if (!session || !game || !local || ordinal > 1) return;
+    if (!session || !game || !local || ordinal > 1) { pending = {}; return; }
     selection.session = session; selection.game = game; selection.local = local; selection.ordinal = ordinal;
     selection.choices[ordinal] = unsigned(darkwatch::settings::configured_character(0));
     if (pending.session == session) Receive(pending.peer, pending.choice, pending.ack);
     pending = {};
 }
 bool DarkwatchOnlineCharactersReady() {
-    return selection.session && selection.choices[0] < darkwatch::settings::kCharacterCount &&
+    return !agreement_failed && selection.session && selection.choices[0] < darkwatch::settings::kCharacterCount &&
         selection.choices[1] < darkwatch::settings::kCharacterCount &&
         selection.acknowledgment == selection.choices[selection.ordinal];
 }
+bool DarkwatchOnlineCharactersFailed() { return agreement_failed; }
 bool DarkwatchOnlineCharacterChoices(const X86Context& ctx, const uint8_t* base, uint32_t game,
     std::array<darkwatch::settings::Character, 2>& choices, unsigned& local) {
     if (game != selection.game || !Context(ctx, base) || !DarkwatchOnlineCharactersReady()) return false;
@@ -99,8 +125,18 @@ bool DarkwatchOnlineCharacterChoices(const X86Context& ctx, const uint8_t* base,
     return true;
 }
 void DarkwatchOnlineCharactersTick(const X86Context& ctx, uint8_t* base, uint32_t object) {
-    if (!Context(ctx, base)) return;
+    if (agreement_failed || !Context(ctx, base)) return;
     selection.dirty |= DarkwatchOnlineAreaTick(ctx, base);
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    const auto lobby=darkwatch::lobby::Snapshot();
+    if(lobby.active&&!lobby.locked){
+        const auto choice=unsigned(darkwatch::settings::configured_character(0));
+        if(choice!=selection.choices[selection.ordinal]&&choice<darkwatch::settings::kCharacterCount){
+            selection.choices[selection.ordinal]=choice;selection.acknowledgment=kUnknown;selection.dirty=true;darkwatch::lobby::Invalidate();
+        }
+    }
+    selection.dirty |= darkwatch::lobby::Tick();
+#endif
     if (!selection.dirty) return;
     if (!PlayerObject(base, object) || Word(base, object + 0xC) != selection.local)
         Failed(2, object);
@@ -115,10 +151,13 @@ X86_FUNC(sub_001C2FB9) {
     const bool active = Field(ctx, base, object);
     const auto stream = active ? Word(base, uint64_t(ctx.esp) + 24) : 0;
     __imp__sub_001C2FB9(ctx, base);
-    if (!active) return;
+    if (!active || agreement_failed) return;
     if (!Context(ctx, base) || Word(base, object + 0xC) != selection.local || !Span(base, stream, 0x10)) Failed(3, object);
-    uint32_t packet[]{kMagic, kVersion, selection.choices[selection.ordinal], selection.choices[1 - selection.ordinal], 0, 0, 0};
+    uint32_t packet[kWords]{kMagic, kVersion, selection.choices[selection.ordinal], selection.choices[1 - selection.ordinal], 0, 0, 0};
     DarkwatchOnlineAreaWrite(packet + 4);
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    darkwatch::lobby::Write(packet+7);
+#endif
     X86Context call = ctx;
     for (auto value : packet) { call.ecx = stream; kernel::CallGuest(call, 0x173A10, {value}); }
     DarkwatchOnlineEventRecord("campaign-character-sent", packet[2], packet[3], Word(base, object + 0xC));
@@ -131,23 +170,32 @@ X86_FUNC(sub_001C2FD4) {
     if (!active) return;
     const auto peer = Word(base, object + 0xC), buffer = Word(base, stream), offset = Word(base, uint64_t(stream) + 4);
     const auto bytes = Word(base, uint64_t(buffer) + 0xC);
-    if (!Span(base, stream, 0x10) || !Span(base, buffer, 0x10) || offset > bytes || bytes - offset < 28 ||
-        !Span(base, uint64_t(Word(base, buffer + 8)) + offset, 28)) Failed(4, bytes);
-    uint32_t packet[7]{};
+    if (!Span(base, stream, 0x10) || !Span(base, buffer, 0x10) || offset > bytes || bytes - offset < kWords*4 ||
+        !Span(base, uint64_t(Word(base, buffer + 8)) + offset, kWords*4)) { Reject(4, bytes); return; }
+    // Do not consume another field as an extension when an older peer omits it.
+    const auto data = uint64_t(Word(base, buffer + 8)) + offset;
+    if (Word(base, data) != kMagic || Word(base, data + 4) != kVersion) {
+        Reject(5, Word(base, data + 4)); return;
+    }
+    uint32_t packet[kWords]{};
     X86Context call = ctx; const auto temporary = ctx.esp - 128; call.esp = temporary - 32;
     for (auto& value : packet) {
         call.ecx = stream; kernel::CallGuest(call, 0x173530, {temporary}); value = Word(base, temporary);
     }
     if (packet[0] != kMagic || packet[1] != kVersion || packet[2] >= darkwatch::settings::kCharacterCount ||
-        (packet[3] != kUnknown && packet[3] >= darkwatch::settings::kCharacterCount)) Failed(5, packet[2]);
+        (packet[3] != kUnknown && packet[3] >= darkwatch::settings::kCharacterCount)) { Reject(5, packet[2]); return; }
     const auto session = Word(base, 0x4AF628);
-    if (!session) Failed(6, object);
+    if (!session) { Reject(6, object); return; }
     if (session != selection.session) {
-        if (packet[4] || packet[5] || packet[6]) Failed(6, object);
+        if (packet[4] || packet[5] || packet[6]) { Reject(6, object); return; }
         pending = {session, peer, packet[2], packet[3]};
         return;
     }
     Receive(peer, packet[2], packet[3]);
+    if (agreement_failed) return;
     DarkwatchOnlineAreaReceive(packet + 4);
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    darkwatch::lobby::Receive(packet+7);
+#endif
 }
 #endif

@@ -192,7 +192,7 @@ def run_interactive(root, arguments):
             original_emit = backend.emit
             backend.emit = capture
             fresh = not (root / "GameData/active.json").exists() and not (root / "GameData/installation-location.json").exists()
-            installing = any(arg.partition("=")[0] in ("--use-iso", "--import-iso", "--auto-iso-folder") for arg in arguments)
+            installing = any(arg.partition("=")[0] in ("--import-game-files", "--use-iso", "--import-iso", "--auto-iso-folder") for arg in arguments)
             if fresh and installing and not any(arg.partition("=")[0] == "--content-profile" for arg in arguments):
                 choice = notify("Fresh installation content\n\nInclude the expanded characters, enhanced models and animations?\n\n"
                                 "Yes: Enhanced (+2.79 GiB archive data)\nNo: Original playable characters, models and animations\nCancel: Stop setup", buttons=0x203)
@@ -236,7 +236,7 @@ def run_interactive(root, arguments):
                     raise RuntimeError("Could not open the language selector. Use --set-language en or --set-language es.")
                 index = arguments.index("--language")
                 arguments = arguments[:index] + ["--set-language", "es" if choice == 6 else "en"] + arguments[index + 1:]
-            if any(arg.partition("=")[0] in ("--import-iso", "--use-iso", "--install-hd-textures", "--install-spanish", "--install-french", "--install-german", "--install-italian", "--update")
+            if any(arg.partition("=")[0] in ("--import-game-files", "--import-iso", "--use-iso", "--install-hd-textures", "--install-spanish", "--install-french", "--install-german", "--install-italian", "--update")
                    for arg in arguments):
                 source_notice = ("Use ISO directly keeps your ISO required: leave it in place for every launch. "
                                  if any(arg.partition("=")[0] == "--use-iso" for arg in arguments) else

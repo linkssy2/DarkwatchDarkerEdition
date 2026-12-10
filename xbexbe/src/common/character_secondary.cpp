@@ -24,7 +24,7 @@ struct Instance {
     std::array<Vec,6> observedAnchors{}, observedRest{};
     double pending=0;
 };
-// Keep one history per local player; split-screen draws must not evict each other.
+// Keep one history per player, including remote actors; views must not evict each other.
 std::array<Instance,4> instances{};
 std::array<Instance,64> enemies{};
 constexpr Vec bansheeCenters[]{{.0753753904f,.0960187617f,.07f},{.0753753904f,.0960187617f,-.07f}};

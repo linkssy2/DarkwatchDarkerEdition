@@ -4,7 +4,7 @@
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
-#ifndef XBE_RELEASE
+#if !defined(XBE_RELEASE) || defined(DARKWATCH_ONLINE)
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -58,7 +58,8 @@ bool Equals(const uint8_t* base, uint32_t ref, const char* text) {
     return token && Span(base, uint64_t(token) + 2, uint32_t(n)) && !std::memcmp(base + token + 2, text, n);
 }
 bool Context(const X86Context& ctx, const uint8_t* base) {
-    return travel.session && DarkwatchOnlineCharacterContext(ctx, base, travel.game, travel.session);
+    return travel.session && !Word(base, uint64_t(travel.game) + 0xEC) &&
+        DarkwatchOnlineCharacterContext(ctx, base, travel.game, travel.session);
 }
 [[noreturn]] void Failed(unsigned reason) {
     DarkwatchOnlineEventRecord("campaign-area-failed", reason, travel.generation, travel.phase);
@@ -148,6 +149,9 @@ void DarkwatchOnlineAreaBegin(uint32_t session, uint32_t game, unsigned ordinal)
     travel = {}; replay = false; restart_pending = false; travel.session = session; travel.game = game; travel.ordinal = ordinal;
 }
 bool DarkwatchOnlineTestArea(const X86Context& ctx, const uint8_t* base, uint32_t index) {
+#ifdef XBE_RELEASE
+    return false;
+#else
     if (!Context(ctx, base) || travel.ordinal || !index || index > std::size(kOnlineAreas) ||
         (travel.requested && !travel.applied) || !DarkwatchOnlineCampaignReady(ctx, base) ||
         !DarkwatchOnlineStoryDrained()) return false;
@@ -157,6 +161,7 @@ bool DarkwatchOnlineTestArea(const X86Context& ctx, const uint8_t* base, uint32_
         Request(index | kChapter);
     } else Request(index);
     return true;
+#endif
 }
 void DarkwatchOnlineAreaWrite(uint32_t* words) {
     words[0] = travel.generation; words[1] = travel.phase; words[2] = travel.destination;

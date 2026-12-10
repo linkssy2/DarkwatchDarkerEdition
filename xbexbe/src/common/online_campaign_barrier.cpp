@@ -3,7 +3,7 @@
 #include "kernel/memory.h"
 #include "character_runtime.h"
 
-#ifndef XBE_RELEASE
+#if !defined(XBE_RELEASE) || defined(DARKWATCH_ONLINE)
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>

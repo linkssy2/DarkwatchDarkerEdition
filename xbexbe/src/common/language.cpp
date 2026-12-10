@@ -181,6 +181,8 @@ constexpr Copy copy[]{
     {"WEAPON FOV", "FOV DEL ARMA"},
     {"RETICLE SIZE", "TAMAÑO DE LA MIRA"},
     {"0% = off. 100% = original size.", "0% = desactivada. 100% = tamaño original."},
+    {"MOTION BLUR", "DESENFOQUE DE MOVIMIENTO"},
+    {"Original frame trails and double-image effect. Off gives a clearer view.", "Estelas originales y efecto de imagen doble. Desactívalo para una vista más clara."},
     {"CUTSCENE BORDERS", "BANDAS DE ESCENAS"},
     {"FMV SCALING", "ESCALA DE VÍDEOS"},
     {"MENU ASPECT RATIO", "FORMATO DEL MENÚ"},

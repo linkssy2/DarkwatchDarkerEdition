@@ -536,6 +536,26 @@ def check(version, platform):
         self.assertEqual({name: defaults[name] for name in ("PROTON_LOG", "WINEDEBUG", "VKD3D_DEBUG", "DXVK_LOG_LEVEL")},
                          dict(PROTON_LOG="0", WINEDEBUG="-all", VKD3D_DEBUG="none", DXVK_LOG_LEVEL="none"))
 
+    def test_extracted_folder_passes_profile_and_mount_to_backend(self):
+        folder = self.root.parent / "Extracted game files"
+        folder.mkdir(exist_ok=True)
+        popen, _ = self.action_patches(Process([dict(event="result", ready=True)]))
+        self.assertEqual(linux.run_action(self.root, self.tools, "--import-game-files", folder,
+                                         lambda _: None, content_profile="original"), 0)
+        command = popen.call_args.args[0]
+        self.assertIn("--import-game-files", command)
+        self.assertIn("--content-profile", command)
+        self.assertIn("original", command)
+        # argparse requires the path immediately after the action, before other options.
+        self.assertEqual(command[command.index('--import-game-files') + 1], WINE_PATH(linux_spelling(folder)))
+        import argparse
+        parser = argparse.ArgumentParser()
+        parser.add_argument('--import-game-files', required=True)
+        parser.add_argument('--content-profile', choices=('original', 'enhanced'))
+        parsed = parser.parse_args(command[command.index('--import-game-files'):])
+        self.assertEqual(parsed.content_profile, 'original')
+        self.assertIn(linux_spelling(folder.parent), popen.call_args.kwargs["env"]["PRESSURE_VESSEL_FILESYSTEMS_RO"])
+
     def test_iso_inside_portable_folder_is_not_remounted_readonly(self):
         disc = self.root / "My disc.iso"
         self.write(disc, "disc fixture")

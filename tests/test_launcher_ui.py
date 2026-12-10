@@ -350,7 +350,7 @@ class LauncherUiHarness {
         var l=new Launcher(true);
         Click(l,"ImportButton");
         Check(Visible(l,"SourcePanel")&&!Visible(l,"HomePanel")&&!Visible(l,"ManagePanel"),"Select Game did not open source chooser");
-        foreach(string name in new[]{"UseIsoButton","ExtractIsoButton","HomeExistingButton","SourceBackButton"})
+        foreach(string name in new[]{"UseIsoButton","ExtractIsoButton","ImportFilesButton","HomeExistingButton","SourceBackButton"})
             Check(Visible(l,name)&&Element<Button>(l,name).IsEnabled,"Source choice unavailable: "+name);
         Check(Element<TextBlock>(l,"UseIsoHint").Text.Contains("Keep the ISO"),"Direct ISO lifetime was not explained");
         Check(Element<TextBlock>(l,"ExtractIsoHint").Text.Contains("removed after setup"),"Import-once lifetime was not explained");
@@ -815,7 +815,7 @@ class LauncherUiHarness {
             l.RenderPreview(path,state);
             Check(!l.Window.IsVisible,"Preview showed a desktop window");
             PeerSizes(l);
-            foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","ExistingInstallButton","RepairIsoButton","CancelButton","ReleaseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
+            foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","ExistingInstallButton","RepairIsoButton","CancelButton","ReleaseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","ImportFilesButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
                 var button=Element<Button>(l,name);
                 if(!Visible(button)||button.RenderSize.Width==0)continue;
                 var bounds=ReachableBounds(l,button,root);
@@ -868,7 +868,7 @@ class LauncherUiHarness {
                 content.Arrange(new Rect(0,0,l.Window.Width,l.Window.Height));content.UpdateLayout();
                 PeerSizes(l);
                 var active=new List<Rect>();var scrolled=new List<Rect>();
-                foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","ExistingInstallButton","RepairIsoButton","ReleaseButton","CloseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
+                foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","ExistingInstallButton","RepairIsoButton","ReleaseButton","CloseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","ImportFilesButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
                     var button=Element<Button>(l,name);
                     if(!Visible(button))continue;
                     Check(button.RenderSize.Width>0&&button.RenderSize.Height>0,"Visible control has no layout: "+name);

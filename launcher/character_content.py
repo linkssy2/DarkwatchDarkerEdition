@@ -28,7 +28,7 @@ import third_person_animation
 import enemy_blood
 
 BASE_REVISION = 'character-reload-right-wrist-v36'
-CONTENT_REVISION = 'character-sewers-banks-v45'
+CONTENT_REVISION = 'character-campaign-network-v46'
 CATALOG_SHA256 = 'dbb39545b03e60c701f8f9464764e2f216572f7f7b2800c7b76ab0646c321c87'
 CHARACTERS = 'xml/actortemplates_characters.bxml'
 BASE_INSTALLED = {
@@ -37,7 +37,7 @@ BASE_INSTALLED = {
     'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285'),
 }
 INSTALLED = {
-    'packfile.pck': (227357669, 'a7915d4e4943bed000037805bbe218489cb7d35c06b3d175b0c60021295a49d2'),
+    'packfile.pck': (228273125, 'bcdaaffe50365f2bc32547013692c3a50e12a1e02d565e222ddedb47d7b0f025'),
     'LvlSingl.pck': (3075369539, '67da45ae289957c14485b35932e09756a05500d7cac88759c3bda59aa27c1fb3'),
     'audio.pck': (152450452, 'fb164929befb6a333802863557c4a9d9544ad525c7cd8b7877b3f724fb896081'),
 }
@@ -303,6 +303,11 @@ def prepare(assets, payload, cancel=lambda: None, progress=lambda message: None,
         checked_file(assets / 'LvlMulti.pck', metadata['originals']['LvlMulti.pck'], cancel)
         progress('Preparing versus characters and voices...')
         outputs.update(character_versus.build(outputs['packfile.pck'], staged / 'audio.pck', assets / 'LvlMulti.pck', cancel))
+        import campaign_network
+        progress('Preparing campaign NPCs and equipment for online co-op...')
+        networked = staged / 'packfile.pck.network'
+        campaign_network.prepare_archive(outputs['packfile.pck'], networked, 'enhanced', cancel)
+        outputs['packfile.pck'] = networked
         for name, path in outputs.items():
             checked_file(path, final_metadata['installed'][name], cancel)
         for name, path in outputs.items():

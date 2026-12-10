@@ -41,6 +41,36 @@ class ManagedSetupTests(unittest.TestCase):
         self.assertTrue((self.managed / 'recomplauncher-ready.json').is_file())
         self.assertFalse(self.install.exists())
 
+    def test_managed_hd_install_targets_existing_data_without_playing(self):
+        self.prepare(self.iso)
+        archive = self.root / 'HD textures.zip.001'
+        archive.write_bytes(b'archive fixture')
+        save = self.current() / 'hdd/partition1/save.bin'
+        save.parent.mkdir(parents=True, exist_ok=True)
+        save.write_bytes(b'progress')
+        marker = (self.managed / 'recomplauncher-ready.json').read_bytes()
+        targets = []
+        def install(setup, path):
+            targets.append((setup.active(), path))
+            return {'message': 'HD textures installed'}
+        with patch.object(fixture.setup.Setup, 'install_hd_textures', install), \
+                patch.object(fixture.setup.Setup, 'play') as play, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(adapter.execute(fixture.setup, self.package,
+                SimpleNamespace(prepare=False, play=True, install_hd_textures=archive)), 0)
+        self.assertEqual(targets, [(self.current(), archive)])
+        play.assert_not_called()
+        self.assertEqual(save.read_bytes(), b'progress')
+        self.assertEqual((self.managed / 'recomplauncher-ready.json').read_bytes(), marker)
+
+    def test_launch_options_accept_hd_pack_after_play(self):
+        with patch.object(adapter, 'package_root', return_value=self.package), \
+                patch.object(adapter, 'execute', return_value=0) as execute:
+            self.assertEqual(adapter.main(['--play', '--install-hd-textures', 'HD textures.zip.001']), 0)
+        args = execute.call_args.args[2]
+        self.assertTrue(args.play)
+        self.assertEqual(args.install_hd_textures, Path('HD textures.zip.001'))
+
     def test_enhanced_and_update_keep_save_and_stable_path(self):
         self.prepare(self.iso, enhanced=True)
         save = self.current() / 'hdd/partition1/save.bin'

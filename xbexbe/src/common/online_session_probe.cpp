@@ -3,10 +3,13 @@
 #include "kernel/memory.h"
 
 // Original behavior verified in private regression evidence.
-#ifndef XBE_RELEASE
+#if !defined(XBE_RELEASE) || defined(DARKWATCH_ONLINE)
+#include "campaign_npc_names.h"
 #include "app/app.h"
 #include "online_session_url.h"
 #include "online_characters.h"
+#include "online_system_link.h"
+#include "online_native_setup.h"
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -30,13 +33,19 @@ X86_EXTERN_FUNC(__imp__sub_001C1D77);
 X86_EXTERN_FUNC(__imp__sub_001C1799);
 X86_EXTERN_FUNC(__imp__sub_000C326C);
 X86_EXTERN_FUNC(__imp__sub_000C591E);
+X86_EXTERN_FUNC(__imp__sub_000E538B);
+X86_EXTERN_FUNC(__imp__sub_000AA779);
 X86_EXTERN_FUNC(__imp__sub_001EB3D6);
 X86_EXTERN_FUNC(__imp__sub_000CBA42);
+X86_EXTERN_FUNC(__imp__sub_000CBC0E);
+X86_EXTERN_FUNC(__imp__sub_000CBFB7);
+X86_EXTERN_FUNC(__imp__sub_000F948C);
 X86_EXTERN_FUNC(__imp__sub_0005FC3B);
 X86_EXTERN_FUNC(__imp__sub_000C244F);
 X86_EXTERN_FUNC(__imp__sub_000C224E);
 X86_EXTERN_FUNC(__imp__sub_00215805);
 X86_EXTERN_FUNC(__imp__sub_000AC756);
+X86_EXTERN_FUNC(__imp__sub_000AB27A);
 X86_EXTERN_FUNC(__imp__sub_0009C8BC);
 X86_EXTERN_FUNC(__imp__sub_00028291);
 X86_EXTERN_FUNC(__imp__sub_00024DEB);
@@ -55,13 +64,21 @@ struct Probe {
     bool thread_bound = false;
     bool registered_channels = false;
     bool participant_attempted = false;
-    bool campaign = false, title_online = false;
+    bool campaign = false, versus = false, title_online = false;
+    bool service = false;
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    std::optional<darkwatch::lobby::Config> host_config;
+#endif
+    std::atomic<bool> interactive{false};
     bool position_interval_owned = false;
     bool receive_delay_owned = false;
     bool position_error_checked = false, position_error_owned = false;
     unsigned blend_floors_owned = 0;
     bool movie_pumping = false;
     bool spawn_waiting = false;
+    bool initial_spawn_failed = false;
+    bool initial_spawn_cleanup = false;
+    bool character_rejected = false;
     unsigned movie_passes = 0;
     unsigned coop_paths_seen = 0;
     unsigned story_paths_seen = 0;
@@ -81,6 +98,7 @@ struct Probe {
     std::string discovered;
 };
 Probe probe;
+struct InitialSpawnFailure { uint32_t helper; };
 constexpr uint32_t kBlendFloors[] = {0x4AD45C, 0x4AD440}; // Position and rotation.
 // Native squared error polynomial, scaled by 1/16 for four times finer movement updates.
 constexpr uint32_t kPositionError[][3] = {
@@ -88,6 +106,9 @@ constexpr uint32_t kPositionError[][3] = {
     {0x4AD470, 0x3AA9DE8A, 0x38A9DE8A}, {0x4AD484, 0x3F800000, 0x3D800000},
 };
 bool Enabled() {
+#ifdef XBE_RELEASE
+    return probe.interactive;
+#else
     static const bool enabled = [] {
         const char* path = std::getenv("DARKWATCH_ONLINE_SESSION_PROBE");
         const int role = app::Instance();
@@ -97,9 +118,11 @@ bool Enabled() {
         probe.role = role; probe.started = probe.changed = Clock::now();
         const char* campaign = std::getenv("DARKWATCH_ONLINE_CAMPAIGN_PROBE");
         probe.campaign = campaign && std::strcmp(campaign, "1") == 0;
+        probe.versus = campaign && std::strcmp(campaign, "versus") == 0;
         return true;
     }();
-    return enabled;
+    return enabled || probe.interactive;
+#endif
 }
 bool Span(const uint8_t* base, uint64_t at, uint32_t size) {
     if (base != kernel::g_base || !at || !size || at + size > (uint64_t(1) << 32)) return false;
@@ -114,12 +137,22 @@ template<class T> bool Read(const uint8_t* base, uint64_t at, T& out) {
 uint32_t Word(const uint8_t* base, uint64_t at) {
     uint32_t value = 0; Read(base, at, value); return value;
 }
-bool ProofCampaignTemplate(const uint8_t* base, uint32_t token) {
-    // These private clones enroll only the five audited opening-carriage actors.
-    constexpr char reaper[] = "DwOnlineProofReaper", regulator[] = "DwOnlineProofRegulator";
+bool ProofCampaignTemplate(const uint8_t* base, uint32_t token, bool canonical = true) {
+    // Private asset clones retain native CharacterActorDO state and owner-only decisions.
+    constexpr const char* names[]{"DwOnlineProofReaper", "DwOnlineProofRegulator",
+        "DwOnlineCampaignReaper", "DwOnlineCampaignGunslinger",
+        "DwOnlineCampaignRifleman", "DwOnlineCampaignAgentCassidy"};
     const auto text = uint64_t(token) + 2;
-    return token && ((Span(base, text, sizeof(reaper)) && !std::memcmp(base + text, reaper, sizeof(reaper))) ||
-                     (Span(base, text, sizeof(regulator)) && !std::memcmp(base + text, regulator, sizeof(regulator))));
+    if (!token) return false;
+    if (canonical) for (const auto name : darkwatch::campaign::kNpcTemplates) {
+        const auto size = uint32_t(std::strlen(name) + 1);
+        if (Span(base, text, size) && !std::memcmp(base + text, name, size)) return true;
+    }
+    for (const auto name : names) {
+        const auto size = uint32_t(std::strlen(name) + 1);
+        if (Span(base, text, size) && !std::memcmp(base + text, name, size)) return true;
+    }
+    return false;
 }
 void Put(uint8_t* base, uint32_t at, uint32_t value) { std::memcpy(base + at, &value, 4); }
 bool PositionErrorMatches(const uint8_t* base, bool adjusted) {
@@ -163,14 +196,42 @@ bool String(const uint8_t* base, uint32_t at, std::string& out) {
     return false;
 }
 void Record(const char* event, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0) {
+#ifdef XBE_RELEASE
+    (void)event; (void)a; (void)b; (void)c;
+#else
     std::lock_guard lock(probe.mutex);
+    if (!probe.log) {
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+        static unsigned hit_records = 0;
+        const bool hit = std::strncmp(event, "campaign-hit-", 13) == 0;
+        if (probe.interactive && (hit ? hit_records++ < 2048 : probe.records++ < 4096)) {
+            std::fprintf(stderr,"System Link: %s (%u, %u, %u)\n",event,a,b,c);
+            std::fflush(stderr);
+        }
+#endif
+        return;
+    }
     if (probe.records++ >= (probe.campaign ? 32768u : 256u)) return;
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - probe.started).count();
     std::fprintf(probe.log, "{\"ms\":%lld,\"role\":%d,\"event\":\"%s\",\"a\":%u,\"b\":%u,\"c\":%u}\n",
         static_cast<long long>(ms), probe.role, event, a, b, c);
     std::fflush(probe.log);
+#endif
 }
-void Phase(int phase) { probe.phase = phase; probe.changed = Clock::now(); }
+void Phase(int phase) {
+    probe.phase = phase; probe.changed = Clock::now();
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    if (!probe.interactive) return;
+    if(probe.service && phase>=7)darkwatch::online_service::Cancel();
+    const bool drained = !probe.scratch && !probe.participant && !probe.title_online && !probe.registered_channels;
+    const char* status = phase==0 ? "Connecting..." : phase==1 ? "Creating session..." :
+        phase==2 ? "Searching for a host..." : phase==3 ? "Joining..." :
+        phase==5 ? "Waiting for the other player..." : phase==7 || phase==8 ? "Leaving session..." :
+        drained ? (probe.character_rejected ? "Character agreement failed. Both players need matching builds and character packs." :
+        "Session ended. Choose Host or Join.") : "Session could not finish. Close and reopen the game before retrying.";
+    darkwatch::system_link::Status(status, phase!=9, phase==9 && drained);
+#endif
+}
 uint32_t ActorTokenHash(const uint8_t* base, uint64_t at) {
     const auto token = Word(base, at);
     if (!token || token > 0xFFFFFFFDu) return 0;
@@ -188,6 +249,7 @@ uint32_t ActorTokenHash(const uint8_t* base, uint64_t at) {
 // an actor getter. The title's +118 smart reference already contains the actor.
 void ObserveActor(const uint8_t* base, uint32_t actor, unsigned kind, unsigned index,
                   unsigned local, uint32_t input) {
+    if (!probe.log) return;
     uint32_t component = 0, object = 0, inventory = 0, animation = 0, valid = Span(base, actor, 0x9C);
     uint16_t count = 0;
     if (valid) {
@@ -250,6 +312,9 @@ void ObserveActor(const uint8_t* base, uint32_t actor, unsigned kind, unsigned i
     std::fflush(probe.log);
 }
 void ObserveCampaignActors(const uint8_t* base) {
+#ifdef XBE_RELEASE
+    (void)base;
+#else
     const auto loader = Word(base, 0x4ACFBC);
     if (!probe.campaign || !probe.title_online || !probe.loading || probe.phase != 5 || probe.campaign_stage != 3 ||
         Word(base, 0x4AF628) != probe.session || !probe.session || Word(base, uint64_t(loader) + 8) != 5) return;
@@ -281,9 +346,9 @@ void ObserveCampaignActors(const uint8_t* base) {
         visited += actor_count;
         for (unsigned j = 0; j < actor_count; ++j) {
             const auto actor = Word(base, uint64_t(actors) + j * 4), token = Word(base, uint64_t(actor) + 0x50);
-            // Record every enrolled instance, including accidental duplicate spawns.
-            // Ordinary representatives below must not hide later proof actors.
-            if (ProofCampaignTemplate(base, token)) {
+            // Keep the bounded diagnostic's original sampling policy; enrolling all
+            // campaign templates must not turn this into a per-enemy trace flood.
+            if (ProofCampaignTemplate(base, token, false)) {
                 ObserveActor(base, actor, 1, ~0u, 0, ~0u); continue;
             }
             std::string name;
@@ -297,6 +362,7 @@ void ObserveCampaignActors(const uint8_t* base) {
         }
     }
     Record("campaign-observation-scan", visited, found, group_count);
+#endif
 }
 template<class Invoke> bool CampaignMembers(Invoke& invoke, const uint8_t* base, uint32_t (&objects)[2]) {
     const auto data = Word(base, Word(base, 0x4B0864)), list = Word(base, uint64_t(data) + 0x8C);
@@ -324,9 +390,49 @@ template<class Invoke> bool PrepareCampaignTitle(Invoke& invoke, uint8_t* base, 
         Record("campaign-initial-state-invalid", game, loader, Word(base, uint64_t(loader) + 8)); return false;
     }
     probe.game = game; probe.session = Word(base, 0x4AF628);
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    if(probe.interactive){
+        darkwatch::lobby::Begin(probe.role,probe.versus);
+        const auto list=probe.scratch+1280;invoke(0xC6C81,list);
+        uint16_t count=0;Read(base,list,count);const auto entries=Word(base,list+4);
+        std::vector<darkwatch::lobby::Map> maps;
+        if(count<=256 && Span(base,entries,count*32))for(unsigned i=0;i<count;++i){
+            const auto entry=entries+i*32;
+            if(!base[entry+0x19])continue;
+            std::string key,label;
+            if(!String(base,Word(base,entry+8)+2,key)||key.empty()||key.size()>80)continue;
+            const auto key_text=Word(base,entry);
+            if(key_text){
+                const auto localized=probe.scratch+1600,output=localized+8;
+                std::memset(base+localized,0,12);
+                invoke(0x1E94E6,localized,{key_text+2});
+                invoke(0x1EA42B,0,{output,localized});
+                String(base,Word(base,output)+2,label);
+                invoke(0x11C1A,output);invoke(0x1E9412,localized);
+            }
+            maps.push_back({key,label,Word(base,entry+0x1C)});
+        }
+        invoke(0xAE0C4,list);darkwatch::lobby::Catalog(std::move(maps));
+    }
+#endif
     invoke(0xC8A6B, params);
-    invoke(0x138FA, params, {0x4259AC}); // Original chapter key: WrongTrain.
-    Put(base, params + 0x20, 0);
+    uint32_t level = 0x4259AC; // Original chapter key: WrongTrain.
+    if (probe.versus) {
+        level = probe.scratch + 1200;
+        std::strcpy(reinterpret_cast<char*>(base + level), "DM_Asylum");
+    }
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    if(probe.interactive&&probe.role==1&&probe.host_config){
+        const auto& config=*probe.host_config;
+        if(!darkwatch::lobby::Valid(darkwatch::lobby::Snapshot(),config))return false;
+        level=probe.scratch+1400;std::memcpy(base+level,config.level.c_str(),config.level.size()+1);
+        Put(base,params+8,2);Put(base,params+0x10,config.time);Put(base,params+0x14,config.score);
+        Put(base,params+0x20,config.mode);base[params+0x24]=config.teams;
+        if(probe.campaign)Put(base,game+0x14,config.difficulty);
+    }else
+#endif
+    Put(base, params + 0x20, probe.versus ? 1 : 0);
+    invoke(0x138FA, params, {level});
     invoke(0xC21A2, game, {0});
     const auto configured = invoke(0xC36F4, game, {params});
     invoke(0x11C1A, params);
@@ -350,12 +456,12 @@ template<class Invoke> bool PrepareCampaignTitle(Invoke& invoke, uint8_t* base, 
         Put(base, 0x48E528, 8); probe.position_interval_owned = true;
         Record("campaign-position-interval", 150, 8);
     }
-    // One 60 Hz frame of correction avoids the landing snaps seen with a 1 ms blend.
+    // Keep the native adaptive ceiling: a fixed 16 ms correction overshoots at low frame rates.
     for (unsigned i = 0; i < std::size(kBlendFloors); ++i) {
         if (Word(base, kBlendFloors[i]) != 250 || Word(base, kBlendFloors[i] - 4) != 1000) continue;
-        Put(base, kBlendFloors[i], 16); Put(base, kBlendFloors[i] - 4, 16);
+        Put(base, kBlendFloors[i], 16);
         probe.blend_floors_owned |= 1u << i;
-        Record("campaign-blend-range", kBlendFloors[i], 16, 16);
+        Record("campaign-blend-range", kBlendFloors[i], 16, 1000);
     }
     // Native deserializers date received movement into the future before queuing it.
     if (Word(base, 0x4B084C) == 200) {
@@ -369,13 +475,41 @@ template<class Invoke> bool PrepareCampaignTitle(Invoke& invoke, uint8_t* base, 
 }
 template<class Invoke> void CampaignStep(const X86Context& ctx, Invoke& invoke, uint8_t* base, double age) {
     const auto loader = Word(base, 0x4ACFBC);
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    if(probe.interactive && probe.campaign_stage<=1){
+        using namespace darkwatch::lobby;
+        const auto game=probe.game,params=probe.scratch+1024,roster=Word(base,game+0x70);
+        if(probe.role==2 && probe.campaign)if(auto difficulty=TakeDifficulty())Put(base,game+0x14,*difficulty);
+        if(probe.role==1)if(auto change=TakeChange()){
+            invoke(0xC8A6B,params);
+            if(probe.campaign)Put(base,game+0x14,change->difficulty);
+            std::memcpy(base+probe.scratch+1400,change->level.c_str(),change->level.size()+1);
+            invoke(0x138FA,params,{probe.scratch+1400});
+            Put(base,params+8,2);Put(base,params+0x10,change->time);Put(base,params+0x14,change->score);
+            Put(base,params+0x20,change->mode);base[params+0x24]=change->teams;
+            if(roster){invoke(0xF9337,game+0x40,{uint32_t(change->teams)});invoke(0xF9381,game+0x40,{params});invoke(0xC35B1,game,{roster});}
+            else invoke(0xC36F4,game,{params});
+            invoke(0x11C1A,params);
+        }
+        Config current;String(base,Word(base,game+0xF0)+2,current.level);
+        current.difficulty=probe.campaign?Word(base,game+0x14):1;
+        current.mode=Word(base,game+0x110);current.players=Word(base,game+0xF8);
+        current.time=Word(base,game+0x100);current.score=Word(base,game+0x104);current.teams=base[game+0x114]!=0;
+        Observe(std::move(current));
+    }
+#endif
     // The run script owns the loaded game's deadline; disabling its hooks mid-game is unsafe.
-    if (!probe.loading && age > 180) {
+    if (!probe.loading && age > 180 && !probe.interactive) {
         Record("campaign-timeout", probe.campaign_stage, Word(base, uint64_t(loader) + 8));
         Phase(7); return;
     }
     const auto data = Word(base, Word(base, 0x4B0864));
     uint16_t count = 0; Read(base, uint64_t(data) + 0x88, count);
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    // A connected room can wait indefinitely; transport failure and Cancel still unwind it.
+    if(probe.interactive && !probe.campaign_stage && count<2)
+        darkwatch::system_link::Lobby(probe.role, {{probe.role==1?"HOST (YOU)":"GUEST (YOU)"}}, false);
+#endif
     if (count != 2 && !probe.campaign_stage) return;
     uint32_t objects[2]{};
     if (!CampaignMembers(invoke, base, objects)) {
@@ -383,7 +517,9 @@ template<class Invoke> void CampaignStep(const X86Context& ctx, Invoke& invoke, 
         Record("campaign-membership-list", count, Word(base, uint64_t(data) + 0x8C), invoke(0x17BBB0, 0));
         for (unsigned i = 0; i < 2; ++i)
             Record("campaign-membership-object", objects[i], Word(base, uint64_t(objects[i]) + 0xC), Word(base, uint64_t(objects[i]) + 0xD0));
-        Record("campaign-membership-invalid"); Phase(probe.loading ? 9 : 7); return;
+        Record("campaign-membership-invalid");
+        if (probe.loading && !probe.spawn_waiting && Span(base, loader, 0x74)) invoke(0xC591E, loader);
+        Phase(probe.loading ? 9 : 7); return;
     }
     for (auto object : objects) {
         if (Word(base, object + 0xC) == invoke(0x17BBB0, 0)) {
@@ -407,7 +543,10 @@ template<class Invoke> void CampaignStep(const X86Context& ctx, Invoke& invoke, 
     if (probe.campaign_stage == 1) {
         if (!roster || !stats) return;
         if (!Span(base, roster, 0xF4) || !Span(base, stats, 0xBC) || Word(base, stats + 0xB8) != game + 0xA8 ||
-            Word(base, game + 0xEC) || base[roster + 0xC8] || Word(base, game + 0x4C) != 1) {
+            Word(base, game + 0xEC) != (probe.versus ? 3u : 0u) ||
+            (probe.versus ? (base[roster+0xC8]<1||base[roster+0xC8]>5) : base[roster+0xC8]!=0) || Word(base, game + 0x4C) != 1) {
+            Record("campaign-roster-contract", Word(base, stats + 0xB8), game + 0xA8, Word(base, game + 0xEC));
+            Record("campaign-roster-fields", Word(base, roster + 0xC8), Word(base, game + 0x4C), Word(base, stats));
             Record("campaign-roster-invalid", roster, stats); Phase(7); return;
         }
         const auto host = Word(base, uint64_t(invoke(0x1869F0, 0)) + 0xC);
@@ -418,6 +557,21 @@ template<class Invoke> void CampaignStep(const X86Context& ctx, Invoke& invoke, 
                 !String(base, Word(base, roster + 0x44 + slot * 4), roster_name) || participant_name != roster_name) return;
         }
         if (probe.role == 1 && !(invoke(0x1C29E4, 0) & 255)) return;
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+        if(probe.interactive){
+            std::vector<darkwatch::system_link::Member> members;
+            for(auto object:objects){
+                std::string name;String(base, object+0x98, name);
+                if(Word(base,object+0xC)==invoke(0x17BBB0,0))name+=" (YOU)";
+                members.push_back({std::move(name)});
+            }
+            darkwatch::system_link::Lobby(probe.role,std::move(members),darkwatch::lobby::Ready());
+            if(!darkwatch::lobby::Ready())return;
+            if(probe.role==1 && !darkwatch::system_link::TakeStartMatch())return;
+            if(probe.role==2 && !Word(base,game+0x58))return;
+            darkwatch::lobby::Lock();
+        }
+#endif
         Record("campaign-roster-ready", Word(base, roster + 0x2C), Word(base, stats + 0x2C), Word(base, roster + 0xCC));
         if (probe.role == 1) {
             invoke(0xFACAA, pm);
@@ -437,6 +591,9 @@ template<class Invoke> void CampaignStep(const X86Context& ctx, Invoke& invoke, 
         Record("campaign-countdown-complete", Word(base, record + 0x10C), Word(base, record + 0x114), Word(base, game + 0x4C));
         invoke(0xF9409, pm);
         probe.loading = true; probe.campaign_stage = 3;
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+        if (probe.interactive) darkwatch::system_link::Status("Loading match...", true, false);
+#endif
         invoke(0xC58BB, loader, {game, probe.scratch + 1100, 0});
         Record("campaign-load-requested", Word(base, loader + 8), Word(base, loader + 0xC));
     }
@@ -446,6 +603,9 @@ template<class Invoke> void CampaignStep(const X86Context& ctx, Invoke& invoke, 
             probe.loader_state = state;
             Record("campaign-loader-state", state, Word(base, loader + 0xC), Word(base, loader + 0x70));
             if (state == 5) Record("campaign-gameplay-counts", Word(base, game + 0x44), Word(base, game + 0x4C), Word(base, game + 0xEC));
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+            if (state == 5 && probe.interactive) darkwatch::system_link::Status("Match in progress", true, false);
+#endif
         }
         if (state == 5) {
             const bool owned = probe.position_error_owned;
@@ -456,6 +616,61 @@ template<class Invoke> void CampaignStep(const X86Context& ctx, Invoke& invoke, 
     }
 }
 void Step(const X86Context& ctx, uint8_t* base) {
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    DarkwatchOnlineNativeSetupTick(ctx,base);
+    const bool already_enabled = Enabled();
+    if (darkwatch::system_link::TakeXboxLive()) {
+        const auto loader = Word(base, 0x4ACFBC);
+        const bool drained = !probe.scratch && !probe.participant && !probe.title_online && !probe.registered_channels;
+        if ((already_enabled && !probe.interactive) || !drained ||
+            (probe.interactive && probe.phase != 9) ||
+            (probe.thread_bound && probe.thread != ctx.thread_handle) ||
+            ctx.esp < 0x10000 || !Span(base, ctx.esp - 0x10000, 0x10000) ||
+            Word(base, uint64_t(loader) + 8) != 1 || Word(base, uint64_t(loader) + 0xC) != 7) {
+            darkwatch::system_link::Status("Return to the main menu before opening Xbox Live.", false, drained);
+            darkwatch::system_link::Open();
+        } else {
+            X86Context call=ctx;
+            kernel::CallGuest(call,0xEA88F,{3,0});
+        }
+        return;
+    }
+    if (auto request = darkwatch::system_link::TakeRequest()) {
+        if(request->service && (!std::getenv("DARKWATCH_XBL_GUEST_IP")||!*std::getenv("DARKWATCH_XBL_GUEST_IP"))){
+            darkwatch::online_service::Cancel();
+            darkwatch::system_link::Status("Restart with your prepared Xbox Live account before joining.",false,true);return;
+        }
+        const auto loader = Word(base, 0x4ACFBC);
+        const bool drained = !probe.scratch && !probe.participant && !probe.title_online && !probe.registered_channels;
+        if ((already_enabled && !probe.interactive) || !drained ||
+            (probe.interactive && probe.phase != 9) ||
+            Word(base, uint64_t(loader) + 8) != 1 || Word(base, uint64_t(loader) + 0xC) != 7) {
+            if(request->service)darkwatch::online_service::Cancel();
+            darkwatch::system_link::Status("Return to the main menu before starting System Link.", false, drained && (!already_enabled || probe.interactive));
+        } else {
+            probe.host_config=request->config;
+            probe.role = request->role;
+            probe.service = request->service;
+            probe.campaign = request->mode == darkwatch::system_link::Mode::Campaign;
+            probe.versus = !probe.campaign;
+            probe.interactive = true;
+            probe.character_rejected = false;
+            DarkwatchOnlineCharactersBegin(0, 0, 0, 0);
+            probe.participant_attempted = false;
+            probe.thread_bound = false;
+            probe.loading = false;
+            probe.initial_spawn_failed = probe.initial_spawn_cleanup = probe.spawn_waiting = probe.movie_pumping = false;
+            probe.game = probe.session = probe.manager = 0; probe.lan = 0;
+            probe.campaign_stage = probe.movie_passes = probe.coop_paths_seen = probe.story_paths_seen = 0;
+            probe.loader_state = ~0u; probe.completion = -1; probe.queries = 0;
+            probe.query = probe.sampled = probe.movie_sampled = probe.actors_sampled = Clock::time_point{};
+            probe.started = Clock::now();
+            probe.records = 0;
+            { std::lock_guard lock(probe.mutex); probe.discovered.clear(); }
+            Phase(0);
+        }
+    }
+#endif
     if (!Enabled() || probe.phase == 9) return;
     if (!probe.thread_bound) { probe.thread = ctx.thread_handle; probe.thread_bound = true; probe.changed = Clock::now(); Record("native-tick", ctx.thread_handle); }
     if (probe.thread != ctx.thread_handle || ctx.esp < 0x10000 || !Span(base, ctx.esp - 0x10000, 0x10000)) return;
@@ -463,6 +678,41 @@ void Step(const X86Context& ctx, uint8_t* base) {
     auto invoke = [&](uint32_t fn, uint32_t self, std::initializer_list<uint32_t> args = {}) {
         call.ecx = self; return kernel::CallGuest(call, fn, args);
     };
+    if (probe.phase < 7 && DarkwatchOnlineCharactersFailed()) {
+        probe.character_rejected = true;
+        Record("character-agreement-leave");
+        if (probe.loading) {
+            const auto loader = Word(base, 0x4ACFBC);
+            if (Span(base, loader, 0x74)) invoke(0xC591E, loader);
+            Phase(9); // Native loader owns the unwind and calls C326C for cleanup.
+            return;
+        }
+        Phase(7);
+    }
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    if(probe.interactive && probe.service){
+        const auto lease=darkwatch::online_service::Snapshot();
+        if(!lease)darkwatch::system_link::Cancel();
+        else if(probe.scratch){
+            const auto flags=invoke(0x35718A,0,{probe.scratch+1200});
+            if(flags && flags!=0xffffffffu && Span(base,probe.scratch+1200,36)){
+                static constexpr char hex[]="0123456789abcdef";std::string address;
+                for(unsigned i=0;i<36;++i){auto byte=base[probe.scratch+1200+i];address+=hex[byte>>4];address+=hex[byte&15];}
+                darkwatch::online_service::Address(std::move(address));
+            }
+        }
+    }
+    if (probe.interactive && darkwatch::system_link::TakeCancel()) {
+        if (probe.loading) {
+            const auto loader = Word(base, 0x4ACFBC);
+            if (Span(base, loader, 0x74)) invoke(0xC591E, loader);
+            // Loader failure unwinds the level before its native abort.
+            Phase(9); darkwatch::system_link::Status("Leaving match...", true, false);
+            return;
+        }
+        Phase(7);
+    }
+#endif
     const uint32_t owner = Word(base, 0x4B4FC0);
     if (!owner || !Span(base, owner, 0x68)) { Record("invalid-network-owner", owner); Phase(9); return; }
     if (!probe.scratch) {
@@ -474,7 +724,7 @@ void Step(const X86Context& ctx, uint8_t* base) {
     const double age = std::chrono::duration<double>(now - probe.changed).count();
     if (probe.phase == 0) {
         if (age < 3) return;
-        if (probe.campaign) {
+        if (probe.campaign || probe.versus) {
             const auto loader = Word(base, 0x4ACFBC);
             if (Word(base, uint64_t(loader) + 8) != 1 || Word(base, uint64_t(loader) + 0xC) != 7) return;
         }
@@ -515,6 +765,13 @@ void Step(const X86Context& ctx, uint8_t* base) {
     } else if (probe.phase == 2) {
         std::string url;
         { std::lock_guard lock(probe.mutex); url = probe.discovered; }
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+        if(probe.service){
+            url.clear();
+            if(auto lease=darkwatch::online_service::Snapshot();lease&&!lease->session.peer.empty())
+                url="prudp:/address="+lease->session.peer+";xnkid="+lease->session.kid+";xnkey="+lease->session.key;
+        }
+#endif
         if (!url.empty()) {
             darkwatch::OnlineSessionUrlFields fields;
             if (!darkwatch::ParseOnlineSessionUrl(url, fields)) { Record("discovery-url-invalid"); Phase(7); return; }
@@ -531,7 +788,7 @@ void Step(const X86Context& ctx, uint8_t* base) {
             Record("join-return", result & 255, Word(base, uint64_t(owner) + 0x18));
             if (!(result & 255)) Phase(7);
         } else if (age > (probe.campaign ? 120 : 30)) { Record("discovery-timeout", probe.queries); Phase(7); }
-        else if (!probe.queries || std::chrono::duration<double>(now - probe.query).count() >= 2) {
+        else if (!probe.service && (!probe.queries || std::chrono::duration<double>(now - probe.query).count() >= 2)) {
             { std::lock_guard lock(probe.mutex); probe.discovered.clear(); }
             invoke(0x2E9570, probe.lan); probe.query = now; ++probe.queries;
             Record("discovery-query", probe.queries, Word(base, uint64_t(probe.lan) + 0x20));
@@ -581,7 +838,7 @@ void Step(const X86Context& ctx, uint8_t* base) {
             invoke(0x1C28BC, wrapper, {descriptor});
             invoke(0x1E249C, 0x4B08A8, {wrapper});
             probe.participant = wrapper;
-            if (probe.campaign && !PrepareCampaignTitle(invoke, base, name)) { Phase(7); return; }
+            if ((probe.campaign || probe.versus) && !PrepareCampaignTitle(invoke, base, name)) { Phase(7); return; }
             invoke(0x1C2A02, 0);
             const auto payload = Word(base, uint64_t(wrapper) + 4), object = Word(base, uint64_t(payload) + 0x54);
             if (!Span(base, object, 0xD8) || Word(base, uint64_t(object) + 0xD0) != wrapper ||
@@ -589,7 +846,7 @@ void Step(const X86Context& ctx, uint8_t* base) {
                 Record("participant-publication-failed", wrapper, payload, object); Phase(7); return;
             }
             Record("participant-published", Word(base, uint64_t(object) + 0x2C), Word(base, uint64_t(object) + 0x0C), wrapper);
-            if (probe.campaign) {
+            if (probe.campaign || probe.versus) {
                 const auto record = invoke(0xF9A12, probe.game + 0x40, {0}), title_name = probe.scratch + 1080;
                 if (!Span(base, record, 0x130)) { Record("campaign-local-record-missing"); Phase(7); return; }
                 invoke(0x1C29A9, wrapper, {title_name});
@@ -629,7 +886,7 @@ void Step(const X86Context& ctx, uint8_t* base) {
                 }
             }
         }
-        if (probe.campaign) CampaignStep(ctx, invoke, base, age);
+        if (probe.campaign || probe.versus) CampaignStep(ctx, invoke, base, age);
         else if (age > (probe.role == 1 ? 35 : 15)) {
             Record("session-state", invoke(0x186A30, 0) & 255, Word(base, 0x4AF628), Word(base, 0x4AF6C4)); Phase(7);
         }
@@ -733,9 +990,11 @@ X86_FUNC(sub_000C244F) {
         !Span(base, game, 0x138) || !base[game + 0xC] || Word(base, game + 0xEC) ||
         Word(base, game + 0x44) != 2 || Word(base, game + 0x4C) != 1 ||
         ctx.esp < 0x10000 || !Span(base, ctx.esp - 0x10000, 0x10000)) return;
-    // Script IsCoOpGame and campaign state use both peers; camera queries still use one local view.
+    // Script/campaign and tutorial-dialog queries use both peers. Native co-op
+    // avoids attaching the solo dialog to a controller component absent on the remote actor.
+    // Camera queries still use one local view.
     constexpr uint32_t callers[]{0xC32BB, 0xCBEA8, 0xCBF00, 0xCBF0F, 0xCB6B1, 0xCB855, 0xC29E3, 0xC3E02, 0x9E4C5,
-                                 0xCC408, 0xC41C8, 0xCC4ED, 0xF8EB3};
+                                 0xCC408, 0xC41C8, 0xCC4ED, 0xF8EB3, 0xF8B7C, 0xF9298};
     unsigned path = 0;
     while (path < std::size(callers) && callers[path] != caller) ++path;
     if (path == std::size(callers)) return;
@@ -780,6 +1039,10 @@ bool RemoteCampaignDecision(const X86Context& ctx, uint8_t* base, uint32_t vtabl
     const auto component = ctx.ecx, actor = Word(base, uint64_t(component) + 0xC);
     if (!CampaignPlayerCache(ctx, base) || Word(base, 0x4AF628) != probe.session || !probe.session ||
         !Span(base, component, 0x10) || Word(base, component) != vtable || !Span(base, actor, 0x9C)) return false;
+    // ACS OnUpdate can query both player inventories on its first frame (Cemetery).
+    // Preserve the entire update until the native player records exist on both peers;
+    // letting Lua start early stops its script on an invalid Actor.GetPlayer(1).
+    if (site == 3 && !DarkwatchOnlineCampaignReady(ctx, base)) return true;
     if (!ProofCampaignTemplate(base, Word(base, actor + 0x50))) return false;
     // Keep native event delivery intact, but don't start the proof NPC before both worlds are ready.
     if (site != 4 && !DarkwatchOnlineCampaignReady(ctx, base)) return true;
@@ -841,18 +1104,18 @@ bool DarkwatchOnlineCampaignEventContext(const X86Context& ctx, const uint8_t* b
         probe.session && Word(base, 0x4AF628) == probe.session;
 }
 bool DarkwatchOnlineCharacterContext(const X86Context& ctx, const uint8_t* base, uint32_t game, uint32_t session) {
-    return Enabled() && probe.campaign && probe.title_online && probe.phase == 5 &&
+    return Enabled() && (probe.campaign || probe.versus) && probe.title_online && probe.phase == 5 &&
         probe.thread_bound && ctx.thread_handle == probe.thread && game == probe.game && session == probe.session &&
         session && Word(base, 0x4AF628) == session && Span(base, game, 0x138) &&
-        base[game + 0xC] && !Word(base, game + 0xEC) && Word(base, game + 0x4C) == 1;
+        base[game + 0xC] && Word(base, game + 0xEC) == (probe.versus ? 3u : 0u) && Word(base, game + 0x4C) == 1;
 }
 bool DarkwatchOnlineCharacterWireEnabled(const X86Context& ctx, const uint8_t* base) {
     // PlayerDO creation can precede title setup on a joining peer; its codec must still consume the extension.
-    return Enabled() && probe.campaign && base == kernel::g_base &&
+    return Enabled() && (probe.campaign || probe.versus) && base == kernel::g_base &&
         probe.thread_bound && ctx.thread_handle == probe.thread;
 }
 bool DarkwatchOnlineCampaignTriggerContext(const X86Context& ctx, const uint8_t* base) {
-    return probe.loading && DarkwatchOnlineCharacterContext(ctx, base, probe.game, probe.session);
+    return probe.campaign && probe.loading && DarkwatchOnlineCharacterContext(ctx, base, probe.game, probe.session);
 }
 bool DarkwatchOnlineCampaignLoadContext(const X86Context& ctx, const uint8_t* base,
                                        uint32_t& game, uint32_t& session, uint32_t& local, uint32_t& remote) {
@@ -884,6 +1147,19 @@ bool DarkwatchOnlineCampaignLoadContext(const X86Context& ctx, const uint8_t* ba
 }
 void DarkwatchOnlineEventRecord(const char* label, uint32_t a, uint32_t b, uint32_t c) {
     Record(label, a, b, c);
+}
+
+void DarkwatchOnlineServiceKey(X86Context& ctx,uint8_t* base){
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    // Original 17E230 generates these 24 stack bytes, then registers them at 17E256.
+    if(ctx.eax||!probe.interactive||!probe.service||probe.role!=1||
+       (probe.phase!=0&&probe.phase!=1)||ctx.thread_handle!=probe.thread||!Span(base,ctx.esp,24))return;
+    auto lease=darkwatch::online_service::Snapshot();if(!lease)return;
+    std::array<uint8_t,8> kid{};std::array<uint8_t,16> key{};
+    if(!darkwatch::online_session_url_detail::DecodeHex(lease->session.kid,kid)||
+       !darkwatch::online_session_url_detail::DecodeHex(lease->session.key,key))return;
+    std::memcpy(base+ctx.esp,kid.data(),kid.size());std::memcpy(base+ctx.esp+8,key.data(),key.size());
+#endif
 }
 X86_FUNC(sub_000C224E) {
     const auto game = ctx.ecx, caller = Word(base, ctx.esp), actor = Word(base, uint64_t(ctx.esp) + 8);
@@ -930,21 +1206,47 @@ X86_FUNC(sub_00215805) {
     // Destruction clears native actor references; rebuild before AI can read the raw cache.
     if (refresh) RefreshCampaignPlayers(ctx, base, actor);
 }
+X86_FUNC(sub_000AB27A) {
+    const auto health = ctx.ecx, actor = Word(base, uint64_t(health) + 0xC);
+    const auto players = Word(base, uint64_t(probe.game) + 0x54);
+    if (Enabled() && probe.campaign && probe.loading && probe.phase == 5 &&
+        probe.thread_bound && ctx.thread_handle == probe.thread &&
+        Span(base, health, 0x150) && Span(base, actor, 0x9C) &&
+        Word(base, uint64_t(probe.game) + 0x44) == 2 && Span(base, players, 2 * 0x130) &&
+        actor && (Word(base, players + 0x118) == actor || Word(base, players + 0x248) == actor) &&
+        !(Word(base, actor + 0x90) & 2)) {
+        Record("campaign-player-die", actor, Word(base, ctx.esp), Word(base, health + 0x9C));
+        for (unsigned i = 0; i < 4; ++i)
+            Record("campaign-player-die-timer", i, Word(base, health + 0x140 + i * 4));
+        for (unsigned i = 0; i < 32; ++i)
+            Record("campaign-player-die-stack", i, Word(base, uint64_t(ctx.esp) + i * 4));
+        Record("campaign-player-die-position", Word(base, actor + 0x40),
+            Word(base, actor + 0x44), Word(base, actor + 0x48));
+    }
+    __imp__sub_000AB27A(ctx, base);
+}
 X86_FUNC(sub_000AC756) {
     const auto health = ctx.ecx, actor = Word(base, uint64_t(health) + 0xC);
     const auto message = Word(base, uint64_t(ctx.esp) + 4);
     const auto name = ActorTokenHash(base, uint64_t(actor) + 0x50);
+    const auto players = Word(base, uint64_t(probe.game) + 0x54);
+    unsigned player = 2;
+    if (Word(base, uint64_t(probe.game) + 0x44) == 2 && Span(base, players, 2 * 0x130))
+        for (unsigned i = 0; i < 2; ++i)
+            if (actor && Word(base, players + i * 0x130 + 0x118) == actor) player = i;
     const bool trace = Enabled() && probe.campaign && probe.loading && probe.phase == 5 &&
         probe.thread_bound && ctx.thread_handle == probe.thread && Span(base, health, 0x140) &&
         Span(base, actor, 0x9C) && Span(base, message, 0x54) &&
-        (name == 0x2079D5A5 || name == 0x8FB8116C || name == 0xF76B3563 || name == 0xB8B85844 ||
+        (ProofCampaignTemplate(base, Word(base, actor + 0x50)) || player < 2 || name == 0x2079D5A5 || name == 0x8FB8116C || name == 0xF76B3563 || name == 0xB8B85844 ||
          ActorTokenHash(base, actor + 0x54) == 0xB5CF239F);
     if (trace) {
-        Record("campaign-damage-target", actor, Word(base, message + 0x1C), Word(base, health + 0x9C));
-        Record("campaign-damage-source", actor, Word(base, message + 8), Word(base, message + 0xC));
+        if (player < 2) Record("campaign-player-damage", actor,
+            Word(base, players + player * 0x130 + 0x10C), Word(base, players + player * 0x130 + 0x128) & 255);
+        Record("campaign-hit-health-before", actor, Word(base, message + 0x1C), Word(base, health + 0x9C));
+        Record("campaign-hit-health-source", actor, Word(base, message + 8), Word(base, message + 0xC));
     }
     __imp__sub_000AC756(ctx, base);
-    if (trace) Record("campaign-damage-result", actor, Word(base, health + 0x9C), Word(base, actor + 0x90));
+    if (trace) Record("campaign-hit-health-after", actor, Word(base, health + 0x9C), Word(base, actor + 0x90));
 }
 X86_FUNC(sub_0005FC3B) {
     const auto component = ctx.ecx, caller = Word(base, ctx.esp);
@@ -987,6 +1289,13 @@ X86_FUNC(sub_000CBA42) {
     Record("campaign-initial-spawn-request", Word(base, helper + 8), request, Word(base, uint64_t(request) + 0xC));
     unsigned passes = 0;
     for (;;) {
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+        if (probe.interactive && darkwatch::system_link::TakeCancel()) {
+            Phase(9);
+            darkwatch::system_link::Status("Leaving match...", true, false);
+            throw InitialSpawnFailure{helper};
+        }
+#endif
         uint32_t objects[2]{};
         const bool owned = probe.phase == 5 && Word(base, 0x4B4FC0) == owner && Span(base, owner, 0x68) &&
             Word(base, helper + 0x4C) == request && Span(base, request, 0xC8) && CampaignMembers(invoke, base, objects);
@@ -1000,13 +1309,14 @@ X86_FUNC(sub_000CBA42) {
         // The host may still be watching the intro; only its valid spawn reply releases the client.
         if (!owned || (status != 1 && !not_ready) || Clock::now() - started > std::chrono::minutes(5)) {
             Record("campaign-initial-spawn-failed", status, Word(base, helper + 0x44), passes);
-            // shortcut: diagnostic-only abort; production must return a join error before loading.
-            std::_Exit(3);
+            // Unwind only to the initial-spawn poll. Its caller still owns and
+            // destroys the helper/request before the loader enters failure recovery.
+            throw InitialSpawnFailure{helper};
         }
         if (not_ready && Clock::now() - requested >= std::chrono::milliseconds(100)) {
             // The host can answer before registering its authored co-op spawn point.
             invoke(0xCB2DA, helper); // Native completion disposes the finished request.
-            if (Word(base, helper + 0x4C)) std::_Exit(3);
+            if (Word(base, helper + 0x4C)) throw InitialSpawnFailure{helper};
             invoke(0xCBA42, helper);
             request = Word(base, helper + 0x4C);
             requested = Clock::now();
@@ -1019,6 +1329,48 @@ X86_FUNC(sub_000CBA42) {
         ++passes;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+}
+X86_FUNC(sub_000CBC0E) {
+    const auto entry = ctx;
+    try {
+        __imp__sub_000CBC0E(ctx, base);
+    } catch (const InitialSpawnFailure& failure) {
+        if (base != kernel::g_base || failure.helper != entry.ecx ||
+            Word(base, entry.esp) != 0xCBFF0 || Word(base, uint64_t(entry.esp) + 4) != 0)
+            throw;
+        probe.initial_spawn_failed = true;
+        ctx = entry;
+        // CBFF0 must skip its fallback spawn at the origin, then run CBD1E.
+        ctx.eax = 1;
+        ctx.esp += 8;
+        Record("campaign-initial-spawn-unwound", failure.helper);
+    }
+}
+X86_FUNC(sub_000F948C) {
+    // A disconnected guest can unwind before its local actor is created.
+    // Native F9CE5 still visits that record and F94B2 sends event 5 to null.
+    // Keep the remaining loader cleanup; only the absent actor has no event target.
+    if (Enabled() && probe.title_online && probe.loading && probe.initial_spawn_cleanup &&
+        probe.role == 2 && probe.thread_bound && ctx.thread_handle == probe.thread &&
+        Word(base,ctx.esp)==0xF9CE5 && Span(base,ctx.ecx,0x130) &&
+        base[ctx.ecx+0x128] && !Word(base,ctx.ecx+0x118)) {
+        Record("campaign-unspawned-player-cleanup",ctx.ecx);
+        ctx.esp+=4;return;
+    }
+    __imp__sub_000F948C(ctx,base);
+}
+X86_FUNC(sub_000CBFB7) {
+    __imp__sub_000CBFB7(ctx, base);
+    if (!probe.initial_spawn_failed || !probe.thread_bound || ctx.thread_handle != probe.thread) return;
+    probe.initial_spawn_failed = false;
+    probe.initial_spawn_cleanup = true;
+    const auto loader = Word(base, 0x4ACFBC);
+    if (!Span(base, loader, 0x74)) return;
+    // The stack helper and asynchronous request have now been destroyed by the
+    // original caller. Let the native loader present its error and leave safely.
+    X86Context call = ctx; call.ecx = loader;
+    kernel::CallGuest(call, 0xC591E, {});
+    Record("campaign-initial-spawn-recovery", loader, Word(base, loader + 8));
 }
 X86_FUNC(sub_001A7390) {
     if (Enabled() && probe.role == 2 && probe.phase == 2 && ctx.ecx == probe.lan) {
@@ -1057,11 +1409,11 @@ X86_FUNC(sub_001C1D77) {
 X86_FUNC(sub_001C1799) {
     const auto caller = Word(base, ctx.esp);
     __imp__sub_001C1799(ctx, base);
-    if (Enabled() && probe.campaign && probe.loading && probe.phase == 5) {
+    if (Enabled() && (probe.campaign || probe.versus) && probe.loading && probe.phase == 5) {
         static unsigned observed = 0;
         if (observed++ < 48) Record("campaign-status-query", caller, ctx.eax, Word(base, uint64_t(Word(base, 0x4ACFBC)) + 0x70));
     }
-    if (!Enabled() || !probe.campaign || !probe.loading || probe.phase != 5 || caller != 0xC5A06) return;
+    if (!Enabled() || (!probe.campaign && !probe.versus) || !probe.loading || probe.phase != 5 || caller != 0xC5A06) return;
     const auto game = probe.game, loader = Word(base, 0x4ACFBC), roster = Word(base, uint64_t(game) + 0x70);
     const auto stats = Word(base, Word(base, uint64_t(game) + 0xA8));
     X86Context call = ctx;
@@ -1077,7 +1429,7 @@ X86_FUNC(sub_001C1799) {
     }
 }
 X86_FUNC(sub_000C326C) {
-    const bool restore_timing = Enabled() && probe.campaign && probe.title_online &&
+    const bool restore_timing = Enabled() && (probe.campaign || probe.versus) && probe.title_online &&
         base == kernel::g_base && ctx.ecx == probe.game;
     if (Enabled() && probe.campaign && probe.title_online) {
         const auto loader = Word(base, 0x4ACFBC);
@@ -1089,9 +1441,8 @@ X86_FUNC(sub_000C326C) {
         probe.position_interval_owned = false;
         for (unsigned i = 0; i < std::size(kBlendFloors); ++i)
             if ((probe.blend_floors_owned & (1u << i)) && Word(base, kBlendFloors[i]) == 16 &&
-                Word(base, kBlendFloors[i] - 4) == 16) {
+                Word(base, kBlendFloors[i] - 4) == 1000) {
                 Put(base, kBlendFloors[i], 250);
-                Put(base, kBlendFloors[i] - 4, 1000);
             }
         probe.blend_floors_owned = 0;
         if (probe.receive_delay_owned && Word(base, 0x4B084C) == 0) Put(base, 0x4B084C, 200);
@@ -1099,7 +1450,62 @@ X86_FUNC(sub_000C326C) {
         if (probe.position_error_owned && PositionErrorMatches(base, true))
             for (const auto& field : kPositionError) Put(base, field[0], field[1]);
         probe.position_error_checked = probe.position_error_owned = false;
+        // Native abort owns Leave; finish our participant/callback cleanup only
+        // after its end-of-frame owner drain, including unsolicited disconnects.
+        probe.title_online = false;
+        probe.loading = false;
+        Phase(8);
     }
+}
+X86_FUNC(sub_000AA779) {
+    const auto stream = Word(base, uint64_t(ctx.esp) + 4), buffer = Word(base, uint64_t(stream) + 0x10);
+    uint16_t bytes = 0;
+    if (Enabled() && probe.title_online && probe.phase == 5 && probe.thread_bound &&
+        ctx.thread_handle == probe.thread && Word(base, ctx.esp) == 0xAAB30 &&
+        Span(base, ctx.esp, 12) && Span(base, ctx.ecx, 0x40) && Span(base, stream, 0x18) &&
+        Word(base, stream) == 0x443528 && Word(base, stream + 4) == 2 &&
+        !Word(base, stream + 8) && !Word(base, stream + 0xC) &&
+        Span(base, buffer, 8) && Read(base, buffer, bytes) && !bytes && !Word(base, buffer + 4)) {
+        // Native 249930 can create an empty channel before its first publication.
+        // No payload means no update; preserve existing references until data arrives.
+        Record("actor-reference-channel-pending", stream, buffer, ctx.ecx);
+        ctx.esp += 12; // Original AA779 returns with RET 8.
+        return;
+    }
+#ifndef XBE_RELEASE
+    if (Enabled() && probe.title_online && Span(base, stream, 0x18) &&
+        !Word(base, stream + 8) && !Word(base, uint64_t(buffer) + 4)) {
+        std::fprintf(stderr, "Empty actor stream: self=%08X caller=%08X channel=%u buffer=%08X\n",
+                     stream, Word(base, ctx.esp), Word(base, stream + 4), buffer);
+        for (unsigned offset = 0; offset < 0x100; offset += 4) {
+            const auto component = Word(base, uint64_t(ctx.esp) + offset);
+            const auto actor = Word(base, uint64_t(component) + 0xC);
+            std::string name;
+            const auto token = Word(base, uint64_t(actor) + 0x50);
+            if (!Span(base, component, 0x20) || !Span(base, actor, 0x9C) ||
+                !token || !String(base, uint64_t(token) + 2, name) || name.empty()) continue;
+            std::fprintf(stderr, "  stack+%X component=%08X table=%08X index=%u actor=%08X template=%s\n",
+                         offset, component, Word(base, component), Word(base, component + 0x18), actor, name.c_str());
+        }
+        std::fflush(stderr);
+    }
+#endif
+    __imp__sub_000AA779(ctx, base);
+}
+X86_FUNC(sub_000E538B) {
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    const auto argument = ctx.esp + 4;
+    const bool returning = probe.interactive && probe.thread_bound && ctx.thread_handle == probe.thread &&
+        !probe.title_online && (probe.phase == 8 || probe.phase == 9) &&
+        Word(base, ctx.esp) == 0xC5EFB && Word(base, argument) == 6;
+    // Native destination 6 opens Xbox Live; private LAN returns to the main menu.
+    if (returning) Put(base, argument, 1);
+#endif
+    __imp__sub_000E538B(ctx, base);
+#if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
+    // Keep native disconnect confirmation visible; a setup overlay would hide its modal input lock.
+    if (returning) Put(base, argument, 6);
+#endif
 }
 X86_FUNC(sub_000C591E) {
     if (Enabled() && probe.campaign && probe.loading) {
@@ -1142,4 +1548,6 @@ X86_FUNC(sub_0016EEC0) {
     if (Enabled() && probe.creating) Record("create-error", Word(base, uint64_t(ctx.esp) + 12));
     __imp__sub_0016EEC0(ctx, base);
 }
+#else
+void DarkwatchOnlineServiceKey(X86Context&,uint8_t*){}
 #endif

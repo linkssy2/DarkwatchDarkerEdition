@@ -5,10 +5,11 @@ from pathlib import Path
 import bonus_content
 import character_content
 import sewers_ramp
+import campaign_network
 
-ORIGINAL_REVISION = 'original-playable-characters-sewers-v2'
+ORIGINAL_REVISION = 'original-playable-characters-network-v3'
 ORIGINAL = {
-    'packfile.pck': (110109318, bonus_content.INSTALLED_SHA256),
+    'packfile.pck': (110841601, '8e62822bed0a3367fe0311d89dc74b4abdf6f0e5e3e74182b960656e0240c3ac'),
     'LvlSingl.pck': (207954159, '97501a9a49d434f657d924b49852e3ec1d5e6e023b8bb28dbcda749b816567de'),
     'audio.pck': (137741272, 'ffa551a20dbe3abf0eb6359011fe62a693f7f8b67822920f2bb9d31fe77c2d43'),
 }
@@ -49,7 +50,7 @@ def prepare(assets, payload, cancel, progress, *, profile, previous_assets=None)
     target = assets / 'packfile.pck.original.tmp'
     try:
         target.write_bytes(bonus_content.patch_pack((assets / 'packfile.pck').read_bytes()))
-        size, digest = ORIGINAL['packfile.pck']
+        size, digest = campaign_network.BASE_PACKS['original']
         character_content.checked_file(target, {'size': size, 'sha256': digest}, cancel)
         cancel()
         os.replace(target, assets / 'packfile.pck')
@@ -62,5 +63,15 @@ def prepare(assets, payload, cancel, progress, *, profile, previous_assets=None)
         character_content.checked_file(target, {'size': size, 'sha256': digest}, cancel)
         cancel()
         os.replace(target, assets / 'LvlSingl.pck')
+    finally:
+        target.unlink(missing_ok=True)
+
+    target = assets / 'packfile.pck.network.tmp'
+    try:
+        campaign_network.prepare_archive(assets / 'packfile.pck', target, 'original', cancel)
+        size, digest = ORIGINAL['packfile.pck']
+        character_content.checked_file(target, {'size': size, 'sha256': digest}, cancel)
+        cancel()
+        os.replace(target, assets / 'packfile.pck')
     finally:
         target.unlink(missing_ok=True)

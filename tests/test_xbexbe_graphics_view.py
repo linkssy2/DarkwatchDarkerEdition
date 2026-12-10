@@ -140,6 +140,30 @@ int main(){using namespace darkwatch::view;
 
 
 class GraphicsViewTests(unittest.TestCase):
+    def test_motion_blur_persistence_shared_toggle_and_native_draw_gate(self):
+        self.run_fixture(FIXTURE[:FIXTURE.index("int main(){")] + r'''
+#include "common/motion_blur.cpp"
+static unsigned draws=0;
+X86_FUNC(__imp__sub_001F9C7F){++draws;ctx.esp+=8;ctx.eax=123;}
+int main(){using namespace darkwatch::view;
+ for(const char* text:{"", "motion_blur=1\n", "motion_blur='false'\n"}){
+  Write(text);app::Load();CHECK(Snapshot().motion_blur);
+ }
+ Write("motion_blur=false\n[player2_view]\nmotion_blur=true\n");app::Load();
+ for(unsigned p=0;p<4;++p)CHECK(!Snapshot(p).motion_blur);
+ X86Context ctx{};ctx.esp=0x1000;ctx.eax=77;ctx.ecx=42;
+ sub_001F9C7F(ctx,nullptr);CHECK(draws==0&&ctx.esp==0x1008&&ctx.eax==77&&ctx.ecx==42);
+ CHECK(app::Save());Apply({});app::Load();CHECK(!Snapshot().motion_blur);
+ auto saved=Read();HANDLE held=CreateFileW(L"view.toml",GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+ CHECK(held!=INVALID_HANDLE_VALUE);auto s=Snapshot(3);s.motion_blur=true;Apply(s,3);
+ CHECK(!app::Save()&&Read()==saved);CloseHandle(held);
+ for(unsigned p=0;p<4;++p)CHECK(Snapshot(p).motion_blur);
+ ctx.esp=0x1000;sub_001F9C7F(ctx,nullptr);CHECK(draws==1&&ctx.esp==0x1008&&ctx.eax==123);
+ CHECK(app::Save());app::Load();CHECK(Snapshot().motion_blur);
+ std::puts("motion blur: original default, strict bool, shared four-player setting, save failure/reload and native draw gate passed");
+}
+''')
+
     def test_first_person_body_per_player_toggle_and_persistence(self):
         self.run_fixture(FIXTURE[:FIXTURE.index("int main(){")] + r'''
 int main(){using namespace darkwatch::view;

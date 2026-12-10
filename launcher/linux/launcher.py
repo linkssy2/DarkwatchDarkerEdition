@@ -426,7 +426,7 @@ def launch_environment(root, steam, proton, runtime, input_path=None, installati
 
 
 def require_display(action):
-    if (action in ("--import-iso", "--use-iso", "--play") and
+    if (action in ("--import-game-files", "--import-iso", "--use-iso", "--play") and
             not any(os.environ.get(name, "").strip() for name in ("DISPLAY", "WAYLAND_DISPLAY"))):
         raise LauncherError("Setup and play need an active desktop display for shader preparation. "
                             "Open a terminal in your desktop session and retry; a headless SSH session cannot prepare shaders. "
@@ -455,7 +455,10 @@ def run_action(root, tools, action, input_path=None, output=print, status=None, 
             input_path = existing_installation(input_path)
         else:
             input_path = resolve_path(input_path)
-            if not input_path.is_file():
+            if action == "--import-game-files":
+                if not input_path.is_dir():
+                    raise LauncherError("Game files folder not found: " + str(input_path))
+            elif not input_path.is_file():
                 raise LauncherError("File not found: " + str(input_path))
     elif action == "--use-installation":
         raise LauncherError("Choose an existing installation folder.")
@@ -470,19 +473,19 @@ def run_action(root, tools, action, input_path=None, output=print, status=None, 
     cancel = root / "GameData" / (".cancel-" + uuid.uuid4().hex)
     env = launch_environment(root, steam, proton, runtime,
                              None if action == "--use-installation" else input_path, installation,
-                             None if action in ("--use-iso", "--import-iso") else saved_iso_path(input_path if action == "--use-installation" else installation))
+                             None if action in ("--import-game-files", "--use-iso", "--import-iso") else saved_iso_path(input_path if action == "--use-installation" else installation))
     runner = [str(runtime)] if steam is None else [str(runtime), "--verb=run", "--", str(proton), "run"]
     command = runner + [wine_path(python), "-B",
                wine_path(adapter), "--package", wine_path(package), "--install-root", wine_path(root / "GameData"),
                "--cancel-file", wine_path(cancel), action]
-    if content_profile is not None:
-        if action not in ("--import-iso", "--use-iso") or content_profile not in ("original", "enhanced"):
-            raise LauncherError("Content choices apply only to fresh ISO installations.")
-        command += ["--content-profile", content_profile]
     if input_path:
         command.append(wine_path(input_path))
     elif language is not None:
         command.append(language)
+    if content_profile is not None:
+        if action not in ("--import-game-files", "--import-iso", "--use-iso") or content_profile not in ("original", "enhanced"):
+            raise LauncherError("Content choices apply only to fresh installations.")
+        command += ["--content-profile", content_profile]
     diagnostic(root, "Action=" + action + " command=" + repr(command))
     cancelled = False
     playing = False
@@ -593,6 +596,7 @@ def main(argv=None):
     parser.add_argument("--steam-root", type=Path, help="native Linux Steam installation folder")
     parser.add_argument("--content-profile", choices=("original", "enhanced"), help="fresh installations only; default original")
     actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--import-game-files", type=Path, metavar="FOLDER")
     actions.add_argument("--import-iso", type=Path, metavar="FILE")
     actions.add_argument("--use-iso", type=Path, metavar="FILE", help="play from an Xbox ISO kept in its current location")
     actions.add_argument("--install-hd-textures", type=Path, metavar="FILE")
@@ -638,7 +642,7 @@ def main(argv=None):
             print(release_text(check_releases(root)))
             return 0
         tools = umu_tools(args.proton) if args.umu else steam_tools(args.steam_root, args.proton)
-        for name in ("import_iso", "use_iso", "install_hd_textures", "install_spanish", "install_french", "install_german", "install_italian", "install_portuguese", "set_language", "set_diagnostics", "set_skip_intro", "use_installation", "update", "verify", "play", "status"):
+        for name in ("import_game_files", "import_iso", "use_iso", "install_hd_textures", "install_spanish", "install_french", "install_german", "install_italian", "install_portuguese", "set_language", "set_diagnostics", "set_skip_intro", "use_installation", "update", "verify", "play", "status"):
             value = getattr(args, name)
             if value:
                 return run_action(root, tools, "--" + name.replace("_", "-"), value if isinstance(value, (Path, str)) else None, **({"content_profile": args.content_profile} if args.content_profile is not None else {}))
@@ -679,7 +683,7 @@ def main(argv=None):
                 print("\nSelect Game\n\n"
                       "1 Use ISO directly — keep the ISO in place for future launches\n"
                       "2 Import once — the ISO can be removed after setup\n"
-                      "3 Use Existing Install — reuse previous game files, saves and add-ons\n0 Back")
+                      "3 Use Existing Install — reuse previous game files, saves and add-ons\n4 Import extracted game files — no ISO needed\n0 Back")
             else:
                 print("\nUpdates\nCheck for a newer Linux release, or download and install it in this folder.\n\n"
                       "1 Check for Updates\n2 Download and Update\n0 Back")
@@ -708,7 +712,7 @@ def main(argv=None):
                         print(str(error), file=sys.stderr)
                 continue
             elif menu == "source":
-                action = {"1": "--use-iso", "2": "--import-iso", "3": "--use-installation"}.get(choice)
+                action = {"1": "--use-iso", "2": "--import-iso", "3": "--use-installation", "4": "--import-game-files"}.get(choice)
             else:
                 if choice == "1":
                     menu = "source"
@@ -735,8 +739,8 @@ def main(argv=None):
                 path = "pt-BR" if path.lower() == "pt-br" else path.lower()
                 if path not in ("en", "es", "fr", "de", "it", "pt-BR"):
                     continue
-            if action in ("--import-iso", "--use-iso", "--install-hd-textures", "--install-spanish", "--install-french", "--install-german", "--install-italian", "--use-installation"):
-                value = input(("Installation folder" if action == "--use-installation" else "File path") + " (blank to cancel): ").strip()
+            if action in ("--import-game-files", "--import-iso", "--use-iso", "--install-hd-textures", "--install-spanish", "--install-french", "--install-german", "--install-italian", "--use-installation"):
+                value = input(("Folder path" if action in ("--use-installation", "--import-game-files") else "File path") + " (blank to cancel): ").strip()
                 if not value:
                     continue
                 if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
@@ -744,7 +748,7 @@ def main(argv=None):
                 path = Path(value)
             try:
                 profile = None
-                if action in ("--use-iso", "--import-iso") and not (installation_root(root) / "active.json").exists():
+                if action in ("--import-game-files", "--use-iso", "--import-iso") and not (installation_root(root) / "active.json").exists():
                     answer = input("Include expanded characters, models and animations (+2.79 GiB)? [y/N]: ").strip().lower()
                     profile = "enhanced" if answer in ("y", "yes") else "original"
                 run_action(root, tools, action, path, **({"content_profile": profile} if profile is not None else {}))

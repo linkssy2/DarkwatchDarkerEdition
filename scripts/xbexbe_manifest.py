@@ -5,6 +5,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 import tomllib
@@ -19,8 +20,12 @@ def collect_manifest(root: Path, configuration: str, release: bool = False) -> t
     root = root.resolve()
     profile_directory = "xbexbe-release" if release else "xbexbe"
     output = root / "build" / profile_directory
+    cache = (output / "CMakeCache.txt").read_text(encoding="utf-8")
+    private_online = bool(re.search(r'^DARKWATCH_PRIVATE_ONLINE:BOOL=(?:TRUE|ON|1)$', cache, re.M))
+    online_enabled = bool(re.search(r'^DARKWATCH_ONLINE:BOOL=(?:TRUE|ON|1)$', cache, re.M))
     if release:
-        cache = (output / "CMakeCache.txt").read_text(encoding="utf-8")
+        if private_online:
+            raise ProvenanceError("Release build must exclude private online integration")
         if "DARKWATCH_RELEASE:BOOL=TRUE" not in cache:
             raise ProvenanceError("Release build must enable DARKWATCH_RELEASE")
         if "DARKWATCH_GRENADE_PAIR_FIXTURE:BOOL=OFF" not in cache:
@@ -101,6 +106,8 @@ def collect_manifest(root: Path, configuration: str, release: bool = False) -> t
         "schema_version": 1,
         "captured_utc": datetime.now(timezone.utc).isoformat(),
         "configuration": configuration,
+        "private_online": private_online,
+        "online_enabled": online_enabled,
         "executable": executable,
         "symbols": symbols,
         "xbe": xbe,

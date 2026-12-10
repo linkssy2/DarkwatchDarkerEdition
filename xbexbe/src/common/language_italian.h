@@ -161,6 +161,8 @@ inline constexpr ItalianCopy copy_italian[]{
     {"WEAPON FOV", "CAMPO VISIVO ARMA"},
     {"RETICLE SIZE", "DIMENSIONE MIRINO"},
     {"0% = off. 100% = original size.", "0% = nascosto. 100% = dimensione originale."},
+    {"MOTION BLUR", "SFOCATURA MOVIMENTO"},
+    {"Original frame trails and double-image effect. Off gives a clearer view.", "Scie e immagini doppie originali. Disattiva per una visuale più nitida."},
     {"CUTSCENE BORDERS", "BANDE FILMATI IN GIOCO"},
     {"FMV SCALING", "SCALA VIDEO"},
     {"MENU ASPECT RATIO", "FORMATO DEI MENU"},

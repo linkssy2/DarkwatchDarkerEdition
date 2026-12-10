@@ -291,7 +291,7 @@ bool ControlsMessage(void*, uint32_t message, uintptr_t wp, intptr_t lp, intptr_
     else return false;
     if (key == VK_ESCAPE) { g_captured = kCaptureCancelled; g_capturing = false; }
     else if (key == VK_BACK || key == VK_DELETE) { g_captured = kCaptureClear; g_capturing = false; }
-    else if (!key || key > input::kMouseWheelDown || key == VK_F1 || key == VK_F3 || key == VK_LWIN || key == VK_RWIN) {
+    else if (!key || key > input::kMouseWheelDown || key == VK_F1 || key == VK_F3 || key == VK_F10 || key == VK_LWIN || key == VK_RWIN) {
         g_captured = kCaptureReserved;
     } else { g_captured = key; g_capturing = false; }
     *result = message == WM_XBUTTONDOWN ? TRUE : 0;

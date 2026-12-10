@@ -429,6 +429,10 @@ call = "DarkwatchPowerViewProjection"
 
 # Complete movie quad before submission; original bytes/draw: issue35-cutscene-aspect-20261029.
 [[hook]]
+at = 0x0017E242
+call = "DarkwatchOnlineServiceKey"
+
+[[hook]]
 at = 0x001FE199
 call = "DarkwatchFitMovie"
 
@@ -802,6 +806,12 @@ at = 0x000EABA0
 call = "DarkwatchCoopLabel"
 after = true
 
+# Append the private native Live route without changing either local mode index.
+[[hook]]
+at = 0x000EAB09
+call = "DarkwatchOnlineModeEntry"
+after = true
+
 [[hook]]
 at = 0x000EA94B
 call = "DarkwatchCoopProfile"
@@ -979,3 +989,35 @@ call = "DarkwatchLimitMovementBob"
 [[hook]]
 at = 0x00210A31
 call = "DarkwatchMonsterVolume"
+
+# Original multiplayer modal caption calls; keep the release menu unchanged.
+[[hook]]
+at = 0xEAAD0
+call = "DarkwatchOnlineModeLabel"
+[[hook]]
+at = 0xEAAF9
+call = "DarkwatchOnlineModeLabel"
+
+[[hook]]
+at = 0xEAB7F
+call = "DarkwatchOnlineModeLabel"
+
+# Private online setup reuses original chapter/difficulty and Create Match pages.
+# Commit hooks skip only native immediate-start branches, preserving cleanup.
+[[hook]]
+at = 0x000E6BF0
+call = "DarkwatchOnlineChapterSetup"
+
+[[hook]]
+at = 0x000E8E1E
+call = "DarkwatchOnlineMatchSetup"
+
+[[hook]]
+at = 0x000E8E78
+call = "DarkwatchOnlineDifficultyCommit"
+on_true = 0x000E8E8C
+
+[[hook]]
+at = 0x000E87FE
+call = "DarkwatchOnlineMatchCommit"
+on_true = 0x000E8877

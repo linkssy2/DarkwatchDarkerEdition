@@ -94,9 +94,11 @@ bool OwnedString(const uint8_t* base, uint32_t address, std::string& value) {
 }
 bool PlayerCategory(const uint8_t* base, uint32_t actor, uint32_t category) {
     if (category == 9) return true;
-    // Versus uses category 3; require the actual local-player record, not just its name.
+    // Remote ActorDOs retain category 0; require their agreed player record.
+    // Local versus uses category 3. A matching NPC name alone is never enough.
     uint32_t rows; uint16_t count;
-    if (category != 3 || !versus_mission.load() || mission_mode != 3 || !owner ||
+    const bool remote_actor = category == 0 && online_ordinal < 2 && (mission_mode == 0 || mission_mode == 3);
+    if ((!remote_actor && (category != 3 || !versus_mission.load() || mission_mode != 3)) || !owner ||
         !local_count || local_count > 4 ||
         !Read(base, uint64_t(owner) + 0x50, count) || count < local_count || count > 64 ||
         !Read(base, uint64_t(owner) + 0x54, rows) || !Span(base, rows, count * 0x130ull)) return false;
@@ -105,9 +107,13 @@ bool PlayerCategory(const uint8_t* base, uint32_t actor, uint32_t category) {
         const uint64_t record = uint64_t(rows) + i * 0x130;
         uint32_t candidate, ordinal, port; uint8_t local;
         if (Read(base, record + 0x118, candidate) && candidate == actor &&
-            Read(base, record + 0x10C, ordinal) && ordinal < local_count &&
-            Read(base, record + 0x114, port) && port < 4 &&
-            Read(base, record + 0x128, local) && local == 1) ++matches;
+            Read(base, record + 0x10C, ordinal) &&
+            (online_ordinal < 2 ? ordinal < 2 : ordinal < local_count) &&
+            Read(base, record + 0x114, port) &&
+            Read(base, record + 0x128, local) &&
+            (!remote_actor || !local) &&
+            local == (online_ordinal < 2 ? unsigned(ordinal == online_ordinal) : 1u) &&
+            (!local || port < 4)) ++matches;
     }
     return matches == 1;
 }
@@ -363,10 +369,21 @@ void DarkwatchCharacterMissionBegin(X86Context& ctx, uint8_t* base) {
         !Read(base, uint64_t(ctx.esi) + 0xEC, mode)) return;
     if (mode == 3) {
         uint8_t online = 1;
-        if (!Read(base, uint64_t(ctx.esi) + 0xC, online) || online || !DarkwatchCharacterContentReady()) return;
+        if (!Read(base, uint64_t(ctx.esi) + 0xC, online) || !DarkwatchCharacterContentReady()) return;
+        auto choices = darkwatch::settings::versus_characters();
+        if (online) {
+#if !defined(XBE_RELEASE) || defined(DARKWATCH_ONLINE)
+            std::array<darkwatch::settings::Character, 2> agreed;
+            unsigned local = 2;
+            if (count != 1 || !DarkwatchOnlineCharacterChoices(ctx, base, ctx.esi, agreed, local) || local > 1) return;
+            choices = {agreed[0], agreed[1], darkwatch::settings::Character::Jericho, darkwatch::settings::Character::Jericho};
+            online_ordinal = local;
+#else
+            return;
+#endif
+        }
         owner = ctx.esi; mission_mode = mode; local_count = count;
-        const auto choices = darkwatch::settings::versus_characters();
-        unsigned state = count;
+        unsigned state = online ? 2 : count;
         for (unsigned port = 0; port < choices.size(); ++port) {
             if (!darkwatch::settings::ValidCharacter(choices[port])) return;
             state |= unsigned(choices[port]) << (8 + 4 * port);
@@ -378,7 +395,7 @@ void DarkwatchCharacterMissionBegin(X86Context& ctx, uint8_t* base) {
     if (mode > 1 || (mode == 1 && count != 1)) return;
     mission_mode = mode;
     auto choices = darkwatch::settings::characters();
-#ifndef XBE_RELEASE
+#if !defined(XBE_RELEASE) || defined(DARKWATCH_ONLINE)
     unsigned online_local = 2;
     if (!mode && count == 1 && DarkwatchOnlineCharacterChoices(ctx, base, ctx.esi, choices, online_local))
         online_ordinal = online_local;
@@ -533,6 +550,9 @@ bool DarkwatchVersusSkipPreload(X86Context& ctx, uint8_t* base) {
         if (path.ends_with("_versus")) path.resize(path.size() - 7);
         for (const auto& map : maps) if (PathEquals(path, map.path)) { cache.original = map.rows; break; }
         if (!cache.original || count < cache.original) return false;
+        if (online_ordinal < 2) {
+            cache.mask = (1u << ((state >> 8) & 15)) | (1u << ((state >> 12) & 15));
+        } else {
         uint16_t players; uint32_t records;
         if (!Read(base, uint64_t(owner) + 0x50, players) || players > 64 ||
             !Read(base, uint64_t(owner) + 0x54, records) || !Span(base, records, players * 0x130ull)) return false;
@@ -550,6 +570,7 @@ bool DarkwatchVersusSkipPreload(X86Context& ctx, uint8_t* base) {
         }
         if (ordinals != (1u << (state & 7)) - 1) return false;
         cache.mask = mask;
+        }
     }
     // Preserve the original map rows and unknown additions; filter only audited character dependencies.
     if (!cache.mask || (ctx.esi - rows) / 16 < cache.original) return false;
@@ -570,7 +591,8 @@ bool DarkwatchVersusSkipPreload(X86Context& ctx, uint8_t* base) {
 
 bool DarkwatchCharacterPrepareOnline(const X86Context& ctx, uint8_t* base) {
     if (online_ordinal == 2) return true;
-    const auto state = mission.load();
+    const auto versus = versus_mission.load();
+    const auto state = versus ? versus : mission.load();
     uint32_t manager = 0, count = 0; bool coop = false;
     if ((state & 3) != 2 || !owner || !Read(base, uint64_t(owner) + 0x4C, count) || count != 1 ||
         !Read(base, 0x4AD370, manager) || !CoopTemplate(base, manager, coop)) {
@@ -578,11 +600,12 @@ bool DarkwatchCharacterPrepareOnline(const X86Context& ctx, uint8_t* base) {
              state, owner, count, manager, online_ordinal);
         return false;
     }
+    if (versus) coop = false;
     for (unsigned player = 0; player < 2; ++player) {
-        const auto choice = Selection(state, player);
-        if (!choice && !coop) continue;
+        const auto choice = versus ? ((state >> (8 + 4 * player)) & 15) : Selection(state, player);
+        if (!choice && !coop && !versus) continue;
         const auto& p = presentations[choice];
-        const char* name = coop ? p.coop : p.solo;
+        const char* name = versus && !choice ? "JerichoVersus" : coop ? p.coop : p.solo;
         const char* hands = coop ? p.coop_hands : p.solo_hands;
         const auto family = Family(choice, coop);
         if (!Actor(base, manager, name)) { Reject(base, player, "online-body", family, name); return false; }
@@ -592,7 +615,7 @@ bool DarkwatchCharacterPrepareOnline(const X86Context& ctx, uint8_t* base) {
         if ((choice == 1 || choice == 2 || tala) && !DarkwatchCharacterAudioReady(base, &failure, tala)) {
             Reject(base, player, "online-audio", family, name, nullptr, 0, failure); return false;
         }
-        if (!Acquire(ctx, base, family, player, name)) return false;
+        if (!Acquire(ctx, base, versus ? 1u << choice : family, player, name, versus != 0)) return false;
     }
     return true;
 }
@@ -611,7 +634,24 @@ void DarkwatchCharacterSpawn(X86Context& ctx, uint8_t* base) {
         !Read(base, 0x4AD370, actor_manager) || !actor_manager) return;
     const unsigned ordinal = online_ordinal < 2 ? online_ordinal : ctx.edi;
     unsigned choice = Selection(state, ordinal);
-    if (versus) {
+    if (versus && online_ordinal < 2) {
+        uint32_t registered = 0, rows = 0; uint16_t records = 0;
+        uint8_t online = 0;
+        if (mode != 3 || count != 1 || !Read(base, uint64_t(game) + 0xC, online) || !online ||
+            !Read(base, uint64_t(game) + 0x44, registered) || registered != 2 ||
+            !Read(base, uint64_t(game) + 0x50, records) || records != 2 ||
+            !Read(base, uint64_t(game) + 0x54, rows) || !Span(base, rows, 2 * 0x130)) return;
+        unsigned seen = 0;
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto record = rows + i * 0x130;
+            uint32_t index = 2, port = 0; uint8_t local = 0;
+            if (!Read(base, record + 0x10C, index) || index > 1 || (seen & (1u << index)) ||
+                !Read(base, record + 0x128, local) || local != unsigned(index == online_ordinal) ||
+                !Read(base, record + 0x114, port) || port != (local ? 0u : ~0u)) return;
+            seen |= 1u << index;
+        }
+        choice = (versus >> (8 + 4 * ordinal)) & 15;
+    } else if (versus) {
         uint32_t rows = 0, registered = 0; uint16_t records = 0; unsigned port = 4, seen = 0;
         uint8_t online = 1;
         if (mode != 3 || !Read(base, uint64_t(game) + 0xC, online) || online ||

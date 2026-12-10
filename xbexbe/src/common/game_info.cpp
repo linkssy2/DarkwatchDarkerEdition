@@ -1,4 +1,6 @@
 #include "app/app.h"
+#include "common/online_notifications.h"
+#include "common/online_menu.h"
 #include "core/input.h"
 #include "common/graphics.h"
 #include "common/graphics_view.h"
@@ -21,12 +23,14 @@
 #include "common/language.h"
 #include "kernel/kernel.h"
 
+void DarkwatchOnlineNotificationsDraw();
+
 namespace {
 void InitDirectMouse();
 void ApplyWalkInput(int port, input::Pad& pad);
 void ApplySightInput(int port, input::Pad& pad);
-void LoadFrontendAssets() { darkwatch::SyncAudioDevice(kernel::g_base); darkwatch::InitializeMenuCursor(); darkwatch::skin::Finalize(); darkwatch::preview::Finalize(); darkwatch::InitializeHdUi(); }
-void DrawUi(double fps) { DarkwatchGraphicsUi(fps); DarkwatchMenuUi(fps); DarkwatchVersusDraw(); DarkwatchWeaponWheelDraw(); }
+void LoadFrontendAssets() { darkwatch::SyncAudioDevice(kernel::g_base); darkwatch::InitializeMenuCursor(); DarkwatchOnlineFinalize(); darkwatch::skin::Finalize(); darkwatch::preview::Finalize(); darkwatch::InitializeHdUi(); }
+void DrawUi(double fps) { if (!DarkwatchOnlineGuideOpen()) { DarkwatchGraphicsUi(fps); DarkwatchMenuUi(fps); DarkwatchVersusDraw(); DarkwatchWeaponWheelDraw(); DarkwatchOnlineMenuDraw(); } DarkwatchOnlineNotificationsDraw(); }
 }
 
 const app::GameInfo app::kGame = {
@@ -42,10 +46,10 @@ const app::GameInfo app::kGame = {
     .save = [](void* table) {darkwatch::ControlsSave(table); darkwatch::AudioSave(table); darkwatch::view::Save(table); darkwatch::settings::SaveCharacters(table); darkwatch::language::Save(table);},
     .init = InitDirectMouse,
     .loaded = LoadFrontendAssets,
-    .window = DarkwatchGraphicsWindow,
-    .message = darkwatch::ControlsMessage,
+    .window = DarkwatchOnlineWindow,
+    .message = DarkwatchOnlineMessage,
     .ui = DrawUi,
-    .pad = [](int port, input::Pad& pad) { if (DarkwatchVersusPad(port, pad)) return; DarkwatchGraphicsPad(port, pad); ApplyWalkInput(port, pad); DarkwatchWeaponInput(port, pad); ApplySightInput(port, pad); },
+    .pad = [](int port, input::Pad& pad) { if (DarkwatchOnlinePad(port, pad)) return; if (DarkwatchVersusPad(port, pad)) return; DarkwatchGraphicsPad(port, pad); ApplyWalkInput(port, pad); DarkwatchWeaponInput(port, pad); ApplySightInput(port, pad); },
     .prepare = darkwatch::PrepareShaders,
     .scene_blur = DarkwatchWeaponWheelOpen,
     .scene_blur_bounds = DarkwatchWeaponWheelViewport,

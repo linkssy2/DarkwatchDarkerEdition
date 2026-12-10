@@ -161,6 +161,8 @@ inline constexpr FrenchCopy copy_french[]{
     {"WEAPON FOV", "CHAMP DE VISION ARME"},
     {"RETICLE SIZE", "TAILLE DU RÉTICULE"},
     {"0% = off. 100% = original size.", "0% = masqué. 100% = taille d'origine."},
+    {"MOTION BLUR", "FLOU DE MOUVEMENT"},
+    {"Original frame trails and double-image effect. Off gives a clearer view.", "Traînées et images doubles originales. Désactivez pour une vue plus nette."},
     {"CUTSCENE BORDERS", "BANDES CINÉMATIQUES"},
     {"FMV SCALING", "FORMAT VIDÉOS"},
     {"MENU ASPECT RATIO", "FORMAT DES MENUS"},

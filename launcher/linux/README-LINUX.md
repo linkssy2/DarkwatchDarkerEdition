@@ -1,4 +1,9 @@
-# Darkwatch: Darker Edition 0.8.3 — Experimental Linux / Proton
+# Darkwatch: Darker Edition 0.8.4 — Experimental Linux / Proton
+
+**Online play is early / experimental and still has known issues.** Player Two
+enemy hits can fail; enemy, ragdoll, event and cutscene synchronization remain
+incomplete. Full campaign parity and authenticated Xbox Live/internet play are
+unverified. Keep a backup of your saves when testing online play.
 
 This package runs the Windows port through Proton. Community gameplay results
 are recorded below; this update still needs live testing across Linux systems.

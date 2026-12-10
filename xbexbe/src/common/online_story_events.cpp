@@ -2,7 +2,7 @@
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
-#ifndef XBE_RELEASE
+#if !defined(XBE_RELEASE) || defined(DARKWATCH_ONLINE)
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -12,6 +12,8 @@
 #include <cstring>
 #include <deque>
 #include <sstream>
+#include <vector>
+#include <map>
 
 extern bool DarkwatchOnlineStoryContext(const X86Context&, const uint8_t*, uint32_t (&)[3], uint32_t&);
 extern bool DarkwatchOnlineSendStory(const X86Context&, uint8_t*, const uint32_t*, uint32_t);
@@ -30,6 +32,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using Packet = std::array<uint32_t, 11>;
 using RidingPacket = std::array<uint32_t, 30>;
+using LayerPacket = std::array<uint32_t, 12>;
+using ActorLayerPacket = std::array<uint32_t, 13>;
 constexpr uint32_t kControl = 0x7FFD, kMagic = 0x44575345;
 struct Story {
     uint32_t stamp[3]{}, sent = 0, received = 0;
@@ -41,6 +45,14 @@ struct Story {
     RidingPacket riding{};
     uint32_t riding_sent = 0, riding_applied = 0;
     Clock::time_point riding_send{};
+    LayerPacket layer{};
+    uint32_t layer_sent = 0, layer_applied = 0;
+    Clock::time_point layer_send{};
+    struct ActorLayer { ActorLayerPacket packet{}; Clock::time_point received{}; };
+    std::map<uint32_t, ActorLayer> actor_layers;
+    Clock::time_point actor_layer_tick{};
+    uint32_t actor_layer_sent = 0;
+    size_t actor_layer_cursor = 0;
 };
 Story story;
 bool Span(const uint8_t* base, uint64_t at, uint32_t size) {
@@ -289,6 +301,137 @@ void RidingTick(const X86Context& ctx, uint8_t* base, bool host) {
     std::memcpy(base + at, saved.data(), saved.size());
     story.riding_applied = packet[5];
 }
+bool LoadedLayer(const uint8_t* base, uint32_t id) {
+    const auto loader = Word(base, 0x4AC114), list = Word(base, uint64_t(loader) + 0x10);
+    const auto count = Word(base, uint64_t(loader) + 0xC) & 0xFFFF;
+    if (!id || id == ~0u || count > 256 || !Span(base, list, count * 4)) return false;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto layer = Word(base, list + i * 4);
+        if (layer && Word(base, uint64_t(layer) + 0xF0) == id) return true;
+    }
+    return false;
+}
+void ItemLayer(const X86Context& ctx, uint8_t* base, uint32_t actor, uint32_t owner, bool owning = false) {
+    if (!actor || !owner || (!owning && LocalPlayer(base, owner)) ||
+        (owner != Player(base, 0) && owner != Player(base, 1))) return;
+    uint32_t item = 0;
+    for (auto type : {0x418390u, 0x417E90u, 0x417F78u, 0x418098u, 0x418150u, 0x418208u}) {
+        const auto found = Component(base, actor, type, 0x80);
+        if (found) { if (item) return; item = found; }
+    }
+    if (!item || Word(base, item + 0x58) != owner) return;
+    const auto layer = Word(base, owner + 0x68);
+    if (Word(base, actor + 0x68) == layer || !LoadedLayer(base, layer)) return;
+    auto call = ctx; call.esp -= 64; call.ecx = actor;
+    kernel::CallGuest(call, 0x2165B3, {layer, 0});
+}
+void OwnedItemLayers(const X86Context& ctx, uint8_t* base, uint32_t owner) {
+    // Only on a player layer transition; remote inventories deliberately have no slots.
+    const auto manager = Word(base, 0x4AC118), groups = Word(base, uint64_t(manager) + 4);
+    const auto count = Word(base, manager) & 0xFFFF;
+    if (count > 256 || !Span(base, groups, count * 4)) return;
+    std::vector<uint32_t> actors;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto group = Word(base, groups + i * 4), list = Word(base, uint64_t(group) + 0x24);
+        const auto size = Word(base, uint64_t(group) + 0x20) & 0xFFFF;
+        if (size > 4096 - actors.size() || (size && !Span(base, list, size * 4))) return;
+        for (unsigned j = 0; j < size; ++j) actors.push_back(Word(base, list + j * 4));
+    }
+    for (const auto actor : actors) ItemLayer(ctx, base, actor, owner);
+}
+void LayerTick(const X86Context& ctx, uint8_t* base, bool host) {
+    if (ctx.esp < 1024 || !Span(base, ctx.esp - 1024, 1024)) return;
+    const auto ordinal = host ? 0u : 1u, actor = Player(base, ordinal);
+    const auto layer = Word(base, uint64_t(actor) + 0x68);
+    const auto now = Clock::now();
+    if (LocalPlayer(base, actor) && LoadedLayer(base, layer) &&
+        now - story.layer_send >= std::chrono::milliseconds(100)) {
+        LayerPacket packet{};
+        const auto header = Message(0, 0x10005, ordinal);
+        std::copy_n(header.begin(), 8, packet.begin());
+        packet[5] = story.layer_sent + 1; packet[8] = layer;
+        if (!packet[5]) Failed(6);
+        if (DarkwatchOnlineSendStory(ctx, base, packet.data(), sizeof(packet))) {
+            story.layer_sent = packet[5]; story.layer_send = now;
+        }
+    }
+    const auto& packet = story.layer;
+    if (!packet[5] || packet[5] == story.layer_applied || !LoadedLayer(base, packet[8])) return;
+    const auto other = Player(base, packet[7]);
+    if (!other || LocalPlayer(base, other)) return;
+    if (Word(base, other + 0x68) != packet[8]) {
+        // Native position replication omits scripted layer changes. Use the original
+        // actor transition so renderer membership and attached items move together.
+        auto call = ctx; call.esp -= 64; call.ecx = other;
+        kernel::CallGuest(call, 0x2165B3, {packet[8], 0});
+        OwnedItemLayers(ctx, base, other);
+        DarkwatchOnlineEventRecord("campaign-player-layer-applied", packet[7], other, packet[8]);
+    }
+    story.layer_applied = packet[5];
+}
+uint32_t ActorObject(const uint8_t* base, uint32_t actor) {
+    const auto part = Component(base, actor, 0x4432DC, 0x24);
+    const auto object = part ? Word(base, part + 0x1C) : 0;
+    return Span(base, object, 0x78) && Word(base, object + 0x68) == actor &&
+        Word(base, object + 0x2C) ? object : 0;
+}
+void ActorLayersTick(const X86Context& ctx, uint8_t* base, bool host) {
+    const auto now = Clock::now();
+    if (now - story.actor_layer_tick < std::chrono::milliseconds(100) ||
+        ctx.esp < 1024 || !Span(base, ctx.esp - 1024, 1024)) return;
+    story.actor_layer_tick = now;
+    const auto local = ActorObject(base, Player(base, host ? 0u : 1u));
+    const auto peer = ActorObject(base, Player(base, host ? 1u : 0u));
+    const auto owner = Word(base, uint64_t(local) + 0xC), other = Word(base, uint64_t(peer) + 0xC);
+    if (!local || !peer || !owner || !other || owner == other) return;
+    for (auto i = story.actor_layers.begin(); i != story.actor_layers.end();) {
+        if (now - i->second.received > std::chrono::seconds(2)) i = story.actor_layers.erase(i);
+        else ++i;
+    }
+    const auto manager = Word(base, 0x4AC118), groups = Word(base, uint64_t(manager) + 4);
+    const auto count = Word(base, manager) & 0xFFFF;
+    if (count > 256 || !Span(base, groups, count * 4)) return;
+    std::vector<uint32_t> actors;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto group = Word(base, groups + i * 4), list = Word(base, uint64_t(group) + 0x24);
+        const auto size = Word(base, uint64_t(group) + 0x20) & 0xFFFF;
+        if (size > 4096 - actors.size() || (size && !Span(base, list, size * 4))) return;
+        for (unsigned j = 0; j < size; ++j) actors.push_back(Word(base, list + j * 4));
+    }
+    std::vector<ActorLayerPacket> outgoing;
+    for (const auto actor : actors) {
+        const auto object = ActorObject(base, actor);
+        if (!object) continue;
+        const auto handle = Word(base, object + 0x2C), station = Word(base, object + 0xC);
+        if (station == owner) {
+            ItemLayer(ctx, base, actor, Player(base, 0), true);
+            ItemLayer(ctx, base, actor, Player(base, 1), true);
+        }
+        const auto layer = Word(base, actor + 0x68);
+        if (station == owner && LoadedLayer(base, layer)) {
+            ActorLayerPacket packet{kMagic, 2, story.stamp[0], story.stamp[1], story.stamp[2],
+                0, 0x10006, handle, station, layer, 0, 0, 0};
+            outgoing.push_back(packet);
+        } else if (station == other) {
+            const auto found = story.actor_layers.find(handle);
+            if (found == story.actor_layers.end()) continue;
+            const auto& packet = found->second.packet;
+            if (packet[8] != station || !LoadedLayer(base, packet[9]) || layer == packet[9]) continue;
+            auto call = ctx; call.esp -= 64; call.ecx = actor;
+            kernel::CallGuest(call, 0x2165B3, {packet[9], 0});
+            DarkwatchOnlineEventRecord("campaign-actor-layer-applied", handle, layer, packet[9]);
+        }
+    }
+    // Repeat bounded batches: recover dropped/early packets without retaining guest pointers.
+    const auto budget = std::min(size_t(32), outgoing.size());
+    for (size_t i = 0; i < budget; ++i) {
+        story.actor_layer_cursor %= outgoing.size();
+        auto packet = outgoing[story.actor_layer_cursor++];
+        packet[5] = ++story.actor_layer_sent;
+        if (!packet[5]) Failed(6);
+        if (!DarkwatchOnlineSendStory(ctx, base, packet.data(), sizeof(packet))) break;
+    }
+}
 void Acknowledge(const X86Context& ctx, uint8_t* base, uint32_t sequence) {
     const auto ack = Message(sequence, 0, 0);
     DarkwatchOnlineSendStory(ctx, base, ack.data(), sizeof(ack));
@@ -315,6 +458,9 @@ bool ParseTestCommand(const char* text, TestCommand& command) {
     return true;
 }
 void TestCommandTick(const X86Context& ctx, uint8_t* base) {
+#ifdef XBE_RELEASE
+    (void)ctx; (void)base;
+#else
     const char* path = std::getenv("DARKWATCH_ONLINE_TEST_COMMAND");
     // Test shortcuts must not interrupt a cinematic and discard its final queued stop event.
     if (!path || !*path || !story.pending.empty() || story.incoming[5] || !DarkwatchOnlineCinematicIdle()) return;
@@ -356,6 +502,7 @@ void TestCommandTick(const X86Context& ctx, uint8_t* base) {
     story.replay = true; kernel::CallGuest(call, 0x216560, {at}); story.replay = false;
     std::memcpy(base + at, saved, sizeof(saved));
     DarkwatchOnlineEventRecord("test-position-requested", command.sequence, story.sent, command.generation);
+#endif
 }
 }
 
@@ -375,6 +522,8 @@ void DarkwatchOnlineStoryTick(const X86Context& ctx, uint8_t* base) {
     uint32_t remote = 0; bool host = false;
     if (!Context(ctx, base, remote, host)) return;
     if (host) TestCommandTick(ctx, base);
+    LayerTick(ctx, base, host);
+    ActorLayersTick(ctx, base, host);
     RidingTick(ctx, base, host);
     const auto now = Clock::now();
     if (host && !story.pending.empty()) {
@@ -430,6 +579,37 @@ bool DarkwatchOnlineStoryControl(const X86Context& ctx, uint8_t* base) {
     const auto buffer = Word(base, uint64_t(ctx.esp) + 8), data = Word(base, uint64_t(buffer) + 4);
     uint16_t size = 0;
     if (Span(base, buffer, 8)) std::memcpy(&size, base + buffer, 2);
+    if (size == sizeof(ActorLayerPacket)) {
+        ActorLayerPacket packet{};
+        if (Span(base, data, size)) std::memcpy(packet.data(), base + data, size);
+        const auto peer = ActorObject(base, Player(base, host ? 1u : 0u));
+        if (!remote || ctx.ecx != remote || !peer || packet[0] != kMagic || packet[1] != 2 ||
+            std::memcmp(packet.data() + 2, story.stamp, sizeof(story.stamp)) || !packet[5] ||
+            packet[6] != 0x10006 || !packet[7] || !packet[8] ||
+            packet[8] != Word(base, peer + 0xC) || !packet[9] || packet[9] == ~0u ||
+            packet[10] || packet[11] || packet[12]) {
+            DarkwatchOnlineEventRecord("campaign-actor-layer-rejected", ctx.ecx, packet[7], packet[8]);
+        } else {
+            auto found = story.actor_layers.find(packet[7]);
+            if (found != story.actor_layers.end()) {
+                if (packet[5] > found->second.packet[5]) found->second = {packet, Clock::now()};
+            } else if (story.actor_layers.size() < 4096) {
+                story.actor_layers.emplace(packet[7], Story::ActorLayer{packet, Clock::now()});
+            }
+        }
+        return true;
+    }
+    if (size == sizeof(LayerPacket)) {
+        LayerPacket packet{};
+        if (Span(base, data, size)) std::memcpy(packet.data(), base + data, size);
+        if (!remote || ctx.ecx != remote || packet[0] != kMagic || packet[1] != 2 ||
+            std::memcmp(packet.data() + 2, story.stamp, sizeof(story.stamp)) || !packet[5] ||
+            packet[6] != 0x10005 || packet[7] != (host ? 1u : 0u) ||
+            !packet[8] || packet[8] == ~0u || packet[9] || packet[10] || packet[11]) {
+            DarkwatchOnlineEventRecord("campaign-player-layer-rejected", ctx.ecx, size, packet[7]);
+        } else if (packet[5] > story.layer[5]) story.layer = packet;
+        return true;
+    }
     if (size == sizeof(RidingPacket)) {
         RidingPacket packet{};
         if (Span(base, data, size)) std::memcpy(packet.data(), base + data, size);
@@ -484,6 +664,20 @@ extern void DarkwatchOnlinePrepareNpcDeath(const X86Context&, uint8_t*);
 X86_FUNC(sub_00216560) {
     const auto message = Word(base, uint64_t(ctx.esp) + 4), event = Word(base, uint64_t(message) + 4);
     if (event == 0x139) DarkwatchOnlinePrepareNpcDeath(ctx, base);
+    if ((event == 0x27 || (event >= 0xB1 && event <= 0xB8)) &&
+        Span(base, ctx.ecx, 0x9C) && Span(base, message, 16) &&
+        DarkwatchOnlineCharacterWireEnabled(ctx, base) &&
+        (Name(base, Word(base, ctx.ecx + 0x50), "DwOnlineCampaignReaper") ||
+         Name(base, Word(base, ctx.ecx + 0x50), "DwOnlineCampaignGunslinger") ||
+         Name(base, Word(base, ctx.ecx + 0x50), "DwOnlineCampaignRifleman"))) {
+        const auto payload = event == 0x27 ? Word(base, message + 8) : message;
+        if (Span(base, payload, 16)) {
+            DarkwatchOnlineEventRecord(event == 0x27 ? "campaign-hit-forward" : "campaign-hit-local",
+                ctx.ecx, Word(base, payload + 4), Word(base, ctx.esp));
+            DarkwatchOnlineEventRecord("campaign-hit-payload", ctx.ecx,
+                Word(base, payload + 8), Word(base, payload + 12));
+        }
+    }
     // The owner's layout horse has no network object; its synchronous mount query is still local.
     const bool local_mount = story.replay && story.mounting_horse && ctx.ecx == story.mounting_horse &&
         event == 0x24 && Span(base, message, 20) && Word(base, message) == 0x41E948 &&
@@ -546,7 +740,12 @@ X86_FUNC(sub_00216560) {
             break;
         }
     }
+    const auto entry = ctx;
     __imp__sub_00216560(ctx, base);
+    // Serialization can create or reassign a weapon after the owner's layer packet.
+    if (event == 0x23 && Context(entry, base, remote, host) &&
+        entry.esp >= 1024 && Span(base, entry.esp - 1024, 1024))
+        ItemLayer(entry, base, entry.ecx, Player(base, host ? 1u : 0u));
     if (local_mount && !Word(base, message + 8) && Word(base, message + 12) == 1) {
         const uint32_t present = 1;
         std::memcpy(base + message + 8, &present, sizeof(present));

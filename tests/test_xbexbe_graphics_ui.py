@@ -105,6 +105,7 @@ bool ObservedCombo(const char* label,int* current,const char* items,int maximum=
  observe|=record_combo_text&&std::string(label)=="##keep starting revolver";
  observe|=record_combo_text&&std::string(label)=="##ground pound anytime";
  observe|=record_combo_text&&std::string(label)=="##sight mode";
+ observe|=record_combo_text&&std::string(label)=="##motion_blur";
  observe|=record_combo_text&&std::string(label)=="##aspect";
  observe|=record_combo_text&&std::string(label)=="##camera_mode";
  observe|=record_combo_text&&std::string(label)=="##ui_aspect";
@@ -1961,6 +1962,29 @@ int main(){
   ClickNamed("APPLY");CHECK(!view::Snapshot(player).first_person_body&&view::Snapshot(1-player).first_person_body);
   SelectQuality("##first_person_body",1,"On");ClickNamed("BACK");
   CHECK(!view::Snapshot(player).first_person_body);
+ }
+ ImGui::DestroyContext();
+}
+'''
+        ran = self.run_fixture(FIXTURE[:FIXTURE.index("int main(){")] + helpers + driver)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_motion_blur_toggle_apply_and_discard(self):
+        helpers = GAMEPAD_UI[:GAMEPAD_UI.index("int main(){")] + PLAYER_VIEW_UI[:PLAYER_VIEW_UI.index("int main(){")]
+        driver = r'''
+int main(){
+ ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;
+ io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard|ImGuiConfigFlags_NavEnableGamepad;
+ ImFontConfig font;font.SizePixels=22;g_body=io.Fonts->AddFontDefault(&font);g_title=g_body;
+ unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+ for(unsigned player=0;player<2;++player){
+  HiddenViewPage();SeedPlayerViews();OpenViewPage(player,true);
+  CHECK(g_view_draft.motion_blur&&view::Snapshot(player).motion_blur);
+  SelectQuality("##motion_blur",0,"Off");
+  CHECK(!g_view_draft.motion_blur&&view::Snapshot(player).motion_blur);
+  ClickNamed("APPLY");CHECK(!view::Snapshot(player).motion_blur&&!view::Snapshot(1-player).motion_blur);
+  SelectQuality("##motion_blur",1,"On");ClickNamed("BACK");
+  CHECK(!view::Snapshot(player).motion_blur);
  }
  ImGui::DestroyContext();
 }
