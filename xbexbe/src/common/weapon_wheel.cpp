@@ -1,5 +1,6 @@
 #include "weapon_wheel.h"
 #include "carry_all_weapons.h"
+#include "cheats.h"
 #include "controls.h"
 #include "settings_skin.h"
 #include "graphics_view.h"
@@ -134,7 +135,7 @@ unsigned DarkwatchWeaponWheelInput(int port,input::Pad& pad){
     const auto frame=input::GetMouseSnapshot();
     const bool down=input::PcKeyDown(4);
     const auto settings=darkwatch::ControlsSnapshot();
-    const bool enabled=settings.weapon_wheel&&settings.carry_all_weapons;
+    const bool enabled=settings.weapon_wheel&&(settings.carry_all_weapons || darkwatch::cheats::Active(kernel::g_base, darkwatch::cheats::Weapons));
     std::lock_guard lock(wheel_mutex);
     if(!enabled||CutsceneActive()||!frame.active||!frame.published_us||frame.active_epoch!=wheel.epoch){
         Close();wheel={};wheel.epoch=frame.active_epoch;wheel.down=down;return 0;

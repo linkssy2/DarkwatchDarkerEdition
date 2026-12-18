@@ -1,10 +1,10 @@
-> Online multiplayer is early/experimental. Player Two damage and campaign synchronization have known issues. Authenticated Xbox Live is unverified. See [0.8.4 notes](docs/RELEASE-0.8.4.md).
+> Online multiplayer is early/experimental. Player Two damage and campaign synchronization have known issues. Authenticated Xbox Live is unverified. See [0.8.5 notes](docs/RELEASE-0.8.5.md).
 
-# Darkwatch: Darker Edition 0.8.4 source
+# Darkwatch: Darker Edition 0.8.5 source
 
 This source snapshot is prepared for the Windows and experimental Linux/Proton
-[0.8.4 release](https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.8.4).
-See [changes and installation](docs/RELEASE-0.8.4.md), [building](docs/BUILDING.md),
+[0.8.5 release](https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.8.5).
+See [changes and installation](docs/RELEASE-0.8.5.md), [building](docs/BUILDING.md),
 [code map](docs/CODE_MAP.md) and [credits](CREDITS.md).
 
 Supply your own supported original Xbox disc. This is the maintained host

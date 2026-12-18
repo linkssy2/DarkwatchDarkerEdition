@@ -15,6 +15,16 @@
           ]
         }
       ]
+    },
+    {
+      "id": "hd_textures",
+      "label": "HD gameplay textures (optional)",
+      "role": "dlc",
+      "optional": true,
+      "help": "Select the .zip or the first .zip.001 file. Keep all parts together in the same folder.",
+      "formats": [
+        { "type": "file", "extensions": ["001", "zip"] }
+      ]
     }
   ],
   "start": {
@@ -41,7 +51,8 @@
       "-B",
       "{install}/recomplauncher.py",
       "--prepare",
-      "--game={input:game}"
+      "--game={input:game}",
+      "--install-hd-textures={input:hd_textures}"
     ],
     "label": "Prepare Darkwatch from your Xbox disc",
     "done": [

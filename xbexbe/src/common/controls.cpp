@@ -52,6 +52,7 @@ bool ControlsApply(const ControlsSettings& settings) {
         if (buttons[0] >= 0 && buttons[0] == buttons[1]) return false;
     }
     for (unsigned port = 0; port < 4; ++port) {
+        if (next.aim_deadzone[port] < -1 || next.aim_deadzone[port] > 50) return false;
         int button = next.walk_buttons[port];
         if (button < -1 || button >= 16 || button == 4 || button == 5) return false;
         if (button >= 0 && (button == next.weapon_buttons[port][0] || button == next.weapon_buttons[port][1])) return false;
@@ -107,6 +108,12 @@ void ControlsLoad(const void* table) {
     for (unsigned port = 0; port < 4; ++port) {
         if (const auto* modes = t["sight_toggle"].as_array(); modes && (modes->size() == 2 || modes->size() == 4) && port < modes->size())
             next.sight_toggle[port] = (*modes)[port].value_or(next.sight_toggle[port]);
+        if (const auto* modes = t["aim_deadzone"].as_array(); modes && modes->size() == 4) {
+            const auto& mode = (*modes)[port];
+            if (mode.is_boolean()) next.aim_deadzone[port] = mode.value_or(true) ? -1 : 0;
+            else if (auto percent = mode.value_exact<int64_t>(); percent && *percent >= -1 && *percent <= 50)
+                next.aim_deadzone[port] = int(*percent);
+        }
         if (const auto* modes = t["walk_toggle"].as_array(); modes && (modes->size() == 2 || modes->size() == 4) && port < modes->size())
             next.walk_toggle[port] = (*modes)[port].value_or(false);
         if (const auto* buttons = t["walk_buttons"].as_array(); buttons && (buttons->size() == 2 || buttons->size() == 4) && port < buttons->size()) {
@@ -180,6 +187,8 @@ void ControlsSave(void* table) {
     t.insert_or_assign("mouse_millidegrees_per_count", int64_t(settings.mouse_millidegrees));
     t.insert_or_assign("zoom_sensitivity_percent", int64_t(settings.zoom_sensitivity_percent));
     t.insert_or_assign("sight_toggle", toml::array{settings.sight_toggle[0], settings.sight_toggle[1], settings.sight_toggle[2], settings.sight_toggle[3]});
+    const auto& dz = settings.aim_deadzone;
+    t.insert_or_assign("aim_deadzone", toml::array{dz[0], dz[1], dz[2], dz[3]});
     t.insert_or_assign("aim_assistance", settings.aim_assistance);
     t.insert_or_assign("aim_centering", settings.aim_centering);
     t.insert_or_assign("carry_all_weapons", settings.carry_all_weapons);

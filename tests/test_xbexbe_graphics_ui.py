@@ -191,7 +191,7 @@ static unsigned saves=0, applies=0, displays=0, subtitle_calls=0;
 static unsigned quit_confirmations=0;
 static bool quit_post_ok=true;
 static darkwatch::GraphicsRouteState route;
-static uint8_t memory[1];
+static uint8_t memory[0x500000];
 namespace app {
 const GameInfo kGame{.settings="test-settings.toml"};
 Settings& Get(){return actual;} Settings Snapshot(){return actual;}
@@ -202,7 +202,7 @@ Mode Desktop(){return {2560,1440};}
 Mode RenderSize(const Settings& s){return {2560*s.render_percent/100,1440*s.render_percent/100};}
 std::filesystem::path ExeDir(){return ".";}
 }
-namespace mem {uint8_t* Base(){return memory;}}
+namespace mem {uint8_t* Base(){return memory;} bool IsCommitted(uint32_t at){return at<sizeof(memory);}}
 void darkwatch::SyncAudioDevice(uint8_t*){} // Native XACT speaker mode has its own connected fixture.
 namespace gpu {static uint32_t effective_samples=1;uint32_t MsaaSamples(){return effective_samples;}}
 namespace audio {
@@ -544,6 +544,12 @@ int main(){
  Poll();Frame();CHECK(g_open&&g_controls&&!g_confirm&&g_controls_draft.bindings[16].keys[0]=='W');
  CHECK(!g_page_graphics&&!button_centers.count("GRAPHICS")&&!button_centers.count("CONTROLS"));
  CheckNavigationOutline("main Controls");
+ CHECK(slider_ranges["##aim deadzone"]==std::make_pair(-1,50));
+ CHECK(slider_formats["##aim deadzone"]=="DEFAULT");
+ ClickField("##aim deadzone",.5f);Frame();
+ CHECK(g_controls_draft.aim_deadzone[0]>=24&&g_controls_draft.aim_deadzone[0]<=25);
+ CHECK(g_controls_draft.aim_deadzone[1]==-1&&slider_formats["##aim deadzone"]=="%d%%");
+ ClickField("##aim deadzone",.001f);CHECK(g_controls_draft.aim_deadzone[0]==-1);
  const auto regular_sensitivity=g_controls_draft.mouse_millidegrees;
  ClickField("##zoom sensitivity",.25f);
  CHECK(g_controls_draft.zoom_sensitivity_percent<100&&darkwatch::controls.zoom_sensitivity_percent==100);
@@ -847,7 +853,7 @@ PLAYER_TWO_COVERAGE = r'''
   const auto original_before=darkwatch::original_applies,presets_before=darkwatch::preset_applies,configured=darkwatch::configure_calls;
   Poll(2);CHECK(g_pad==0); // P1 cannot move P2's overlay selection.
   auto two=PollTwo(2);CHECK(g_pad==2&&two.buttons==0);PollTwo();Frame();
-  ClickNamed("CONTROLLER LAYOUT...");Frame();
+  ClickNamed("CONTROLLER LAYOUT...",true);Frame();
   CHECK(g_controller_layout&&g_layout_family==family&&!g_configuring&&darkwatch::configure_calls==configured);
   CHECK(std::find(rendered_text.begin(),rendered_text.end(),family==input::ControllerFamily::Xbox?"XBOX CONTROLLER":
         family==input::ControllerFamily::Xbox?"XBOX CONTROLLER":family==input::ControllerFamily::PlayStation?"PLAYSTATION CONTROLLER":"SWITCH CONTROLLER")!=rendered_text.end());
@@ -902,7 +908,7 @@ int main(){
   input::connected_family=input::player_two_family=family;input::device={1,true,family};controls(port);
   const auto other=input::maps[(port+1)%4];const auto pc=darkwatch::controls;
   const auto applied=input::pad_applies,saved=saves;
-  ClickNamed("CONTROLLER LAYOUT...",port==0);Frame();CHECK(g_controller_layout&&g_layout_family==family);
+  ClickNamed("CONTROLLER LAYOUT...",true);Frame();CHECK(g_controller_layout&&g_layout_family==family);
   CHECK(layout_rows.size()==23);
   ClickLayoutRow(0);CHECK(g_pad_capture_action==8&&input::pad_capture&&input::pad_owner==int(port));
   // B is a valid gameplay binding and must not also close the layout.
@@ -925,9 +931,9 @@ int main(){
   CHECK(input::pad_applies==applied+1&&saves==saved+1);Poll();Frame();
   if(port)CHECK(!std::memcmp(&pc,&darkwatch::controls,sizeof(pc)));
   // Back from Controls discards a pending reset, preserving the last applied per-player map.
-  ClickNamed("CONTROLLER LAYOUT...",port==0);Frame();ClickNamed("RESET BUTTONS");ClickNamed("BACK");Frame();ClickNamed("BACK");
+  ClickNamed("CONTROLLER LAYOUT...",true);Frame();ClickNamed("RESET BUTTONS");ClickNamed("BACK");Frame();ClickNamed("BACK");
   controls(port);CHECK(g_pad_draft[8]==9&&input::maps[port][8]==9);
-  ClickNamed("CONTROLLER LAYOUT...",port==0);Frame();ClickLayoutRow(0);CHECK(input::pad_capture);
+  ClickNamed("CONTROLLER LAYOUT...",true);Frame();ClickLayoutRow(0);CHECK(input::pad_capture);
   route.options+=4;Poll();Frame();CHECK(g_open&&!g_controller_layout&&!input::pad_capture&&g_pad_capture_action<0);
   CHECK(input::maps[port][8]==9&&input::maps[(port+1)%4]==other);
  }
@@ -1680,6 +1686,93 @@ int main(){
 
 
 class GraphicsUiTests(unittest.TestCase):
+    def test_per_player_aim_deadzone(self):
+        driver = GAMEPAD_UI[:GAMEPAD_UI.index('// All navigation below')] + r'''
+ auto expected=darkwatch::controls.aim_deadzone;
+ for(unsigned port=0;port<4;++port){
+  OpenControls(port);
+  CHECK(slider_formats["##aim deadzone"]=="DEFAULT");
+  Navigate(port,2,field_ids.at("##aim deadzone"));
+  PadTap(port,16);
+  for(unsigned step=0;step<=port;++step)PadTap(port,8);
+  PadTap(port,16);
+  expected[port]=int(port);
+  CHECK(g_controls_draft.aim_deadzone==expected);
+  ApplyControls();PadFrames(port);
+  CHECK(darkwatch::controls.aim_deadzone==expected);
+  HidePage();
+ }
+}
+'''
+        ran = self.run_fixture(FIXTURE[:FIXTURE.index("int main(){")] + driver)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_campaign_cheats(self):
+        driver = GAMEPAD_UI[:GAMEPAD_UI.index('// All navigation below')] + r'''
+ auto put=[](unsigned at,unsigned value){std::memcpy(memory+at,&value,4);};
+ constexpr unsigned game=0x10000, records=0x11000;
+ put(0x4AC9A0,game);put(game+0x54,records);
+ auto check_footer=[]{
+  auto* panel=ImGui::FindWindowByName("Cheats");CHECK(panel&&panel->DC.ChildWindows.Size);
+  auto* list=panel->DC.ChildWindows[0];float scale=MenuScale(),bottom=panel->Pos.y+panel->Size.y;
+  CHECK(list->InnerRect.Max.y<=bottom-170*scale);
+  for(auto label:{"DISABLE ALL","BACK"}){
+   auto center=button_centers.at(label);
+   CHECK(center.y>list->InnerRect.Max.y+70*scale&&center.y<bottom-65*scale);
+  }
+  ImGui::SetScrollY(list,list->ScrollMax.y);Frame();Frame();
+  CHECK(list->Scroll.y>0&&std::abs(list->Scroll.y-list->ScrollMax.y)<2);
+  ImGui::SetScrollY(list,0);Frame();Frame();
+ };
+ fixture_display={2560,1440};
+ for(unsigned players:{1u,2u}){
+  put(game+0x44,players);put(game+0x4C,players);put(game+0x50,players);
+  for(unsigned i=0;i<players;i++){
+   auto r=records+i*0x130;put(r+0x10C,i);put(r+0x114,i);put(r+0x118,0x15000+i*0x1000);put(r+0x128,1);
+  }
+  auto port=players-1;
+  OpenControls(port);
+  CHECK(!button_centers.contains("CHEATS..."));HidePage();
+  if(!port){
+   darkwatch::character_owner=0x442200;DarkwatchCheatsOpen(darkwatch::character_owner);PadFrames(0,0,5);
+   CHECK(g_cheats&&!g_controls);check_footer();PadTap(0,16);PadTap(0,2);PadTap(0,16);CHECK(cheats::Enabled(cheats::God));
+   PadTap(0,32);CHECK(!g_open&&cheats::Enabled(cheats::God));HidePage();
+  }
+  auto open=[&]{
+   route.route=GraphicsMenuRoute::Controls;route.options=0x433300;route.page=0x433400;route.paused=true;route.input_port=port;
+   darkwatch::native_pause_owner=route.options;darkwatch::native_pause_entry=4;PadFrames(port,0,5);
+   CHECK(g_cheats&&CampaignCheatsAvailable());
+  };
+  open();
+  if(!port){CHECK(cheats::Enabled(cheats::God));ClickNamed("DISABLE ALL");HidePage();open();}
+  CHECK(button_centers.contains("DISABLE ALL"));
+  check_footer();
+  CHECK(!cheats::options.load());
+  io.AddMousePosEvent(-100,-100);PadFrames(port);
+  for(unsigned i=0;i<cheats::Count;++i){
+   if(i)PadTap(port,2);
+   PadTap(port,16);
+   CHECK(GImGui->OpenPopupStack.Size);
+   auto* popup=GImGui->OpenPopupStack.back().Window;
+   auto* panel=ImGui::FindWindowByName("Cheats");
+   CHECK(popup && popup->Pos.y+popup->Size.y+4*MenuScale() <= panel->Pos.y+panel->Size.y-148*MenuScale());
+   PadTap(port,2);PadTap(port,16);
+   CHECK(cheats::options.load()==((1u<<(i+1))-1));
+  }
+  auto* list=ImGui::FindWindowByName("Cheats")->DC.ChildWindows[0];
+  CHECK(list->Scroll.y>=list->ScrollMax.y-2);
+  CHECK(ImGui::WindowRectRelToAbs(list,list->NavRectRel[0]).Max.y+6*MenuScale()<list->InnerRect.Max.y);
+  ClickNamed("DISABLE ALL");CHECK(!cheats::options.load());
+  PadTap(port,32);CHECK(!g_open);HidePage();open();
+  put(game+12,1);PadFrames(port);CHECK(!g_cheats&&!CampaignCheatsAvailable());
+  put(game+12,0);put(game+0xEC,3);CHECK(!CampaignCheatsAvailable());put(game+0xEC,0);
+  HidePage();
+ }
+}
+'''
+        ran = self.run_fixture(FIXTURE[:FIXTURE.index("int main(){")] + driver)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
     def run_fixture(self, fixture):
         compiler = shutil.which("clang++")
         self.assertIsNotNone(compiler, "clang++ required")

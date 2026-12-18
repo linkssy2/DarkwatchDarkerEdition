@@ -16,7 +16,7 @@ REFERENCE = REPO.parent / 'Urban Chaos Riot Response Recompiled'
 PYTHON = REFERENCE / '.tools/python'
 VS = Path('C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools')
 CRT = VS / 'VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT'
-VERSION = '0.8.4'
+VERSION = '0.8.5'
 RELEASE_PROFILE = {'name': 'release-candidate', 'diagnostics': False, 'strict_assets': True}
 PRIVATE_PROFILE = {'name': 'private-online-test', 'diagnostics': True, 'strict_assets': True}
 LAUNCHER = 'Darkwatch Darker Edition.exe'
@@ -47,7 +47,7 @@ Successful installs and updates remove superseded version folders. Unique older
 saves, settings, add-ons and unknown files are kept under GameData/preserved-user-data.
 Failed or cancelled installations keep the previous working version.
 
-Darkwatch: Darker Edition - 0.8.4
+Darkwatch: Darker Edition - 0.8.5
 
 UPDATING FROM 0.8.2
 The 0.8.2 built-in updater cannot accept the new RecompLauncher files. Close the
@@ -61,6 +61,11 @@ folder. Its managed mode disables our self-updater; standalone updates remain
 available in this new launcher. Linux/Proton remains experimental.
 
 Matching Windows and experimental Linux/Proton packages. Co-op remains BETA.
+Open Pause > Controls > Cheats during a solo or local co-op campaign.
+Changes apply to both local players. Disable All turns off every switch.
+Switches reset on exit. Weapons and progress may remain in saved games.
+Unlock All Chapters takes effect the next time you open Chapter Select.
+Online play and split-screen versus have no Cheats menu.
 Keep using the existing separate 0.7 HD texture pack; no new pack or
 reinstallation is needed for this update. Older HD packs remain compatible
 but have less coverage. Full release notes are on the GitHub release page.
@@ -548,7 +553,7 @@ def assemble(output, private_online=False):
     files = {name: sha(output / name) for name in set(plan) | set(GENERATED)}
     audit(output, files, disc_hashes(output))
     if private_online:
-        note = ('0.8.4 ONLINE CO-OP TEST CANDIDATE - NOT A PUBLIC RELEASE\n\n'
+        note = ('0.8.5 ONLINE CO-OP TEST CANDIDATE - NOT A PUBLIC RELEASE\n\n'
                 'ONLINE PLAY IS EARLY / EXPERIMENTAL AND STILL HAS KNOWN ISSUES.\n'
                 'Expect bugs and synchronization problems; online campaign play is not yet reliable.\n\n'
                 'Online setup is integrated into Multiplayer > Online Co-op or Online Multiplayer.\n'

@@ -1,4 +1,5 @@
 #include "graphics_route.h"
+#include "cheats.h"
 #include "native_menu.h"
 #include <cstring>
 #include <algorithm>
@@ -107,7 +108,7 @@ bool RefIs(const uint8_t* base, uint32_t ref, const char* text) {
 }
 struct PauseRows {
     const uint8_t* base = nullptr;
-    uint32_t owner = 0, main = 0, menu = 0, rows[3]{}, removed[2]{};
+    uint32_t owner = 0, main = 0, menu = 0, rows[4]{}, removed[2]{};
     bool consumed = false;
 };
 PauseRows g_pause_rows[4];
@@ -118,7 +119,7 @@ bool PauseMenu(const uint8_t* base, uint32_t owner, uint32_t& main, uint32_t& me
     if (!Field(base, owner, 0xE8, main) || !Field(base, main, 0, type) || type != kPauseMainVtable ||
         !Field(base, main, 8, parent) || parent != owner || !Field(base, main, 4, menu) ||
         !Field(base, menu, 0, type) || type != 0x43C8B8 || !Span(base, menu, 0xA4) ||
-        !Read(base, uint64_t(menu) + 0x58, count) || (count != 4 && count != 5 && count != 6 && count != 7) ||
+        !Read(base, uint64_t(menu) + 0x58, count) || (count != 4 && count != 5 && count != 6 && count != 7 && count != 8) ||
         !Field(base, menu, 0x5C, items) || !Span(base, items, count * 4) ||
         !Field(base, menu, 0x68, selected) || selected >= count) return false;
     // Validate either the untouched authored list or our complete replacement.
@@ -126,9 +127,11 @@ bool PauseMenu(const uint8_t* base, uint32_t owner, uint32_t& main, uint32_t& me
         "XBL_XboxLiveOptions", "GEN_RestartMission", "GEN_QuitGame"};
     constexpr const char* added[]{"GEN_ResumeGame", "GEN_Lore", "~GRAPHICS",
         "~CONTROLS", "~AUDIO", "GEN_RestartMission", "GEN_QuitGame"};
+    constexpr const char* local[]{"GEN_ResumeGame", "GEN_Lore", "~GRAPHICS", "~CONTROLS",
+        "~AUDIO", "~CHEATS", "GEN_RestartMission", "GEN_QuitGame"};
     constexpr const char* versus[]{"GEN_ResumeGame", "GEN_Options", "XBL_XboxLiveOptions", "GEN_QuitGame"};
     constexpr const char* versus_added[]{"GEN_ResumeGame", "~GRAPHICS", "~CONTROLS", "~AUDIO", "GEN_QuitGame"};
-    const auto expected = count == 4 ? versus : count == 5 ? versus_added : count == 6 ? names : added;
+    const auto expected = count == 4 ? versus : count == 5 ? versus_added : count == 6 ? names : count == 8 ? local : added;
     for (unsigned i = 0; i < count; ++i) {
         uint32_t item;
         if (!Read(base, uint64_t(items) + i * 4, item) || !Span(base, item, 0x68) ||
@@ -141,12 +144,12 @@ bool PauseMenu(const uint8_t* base, uint32_t owner, uint32_t& main, uint32_t& me
 bool AddedRows(const PauseRows& rows, const uint8_t* base, uint32_t owner, uint32_t main, uint32_t menu,
                uint32_t items, uint16_t count) {
     if (rows.base != base || rows.owner != owner || rows.main != main ||
-        rows.menu != menu || (count != 5 && count != 7)) return false;
+        rows.menu != menu || (count != 5 && count != 7 && count != 8)) return false;
     const auto key = PauseControlsKey(base, owner);
     uint32_t page_key;
     if (!key || !Read(base, key, page_key)) return false;
-    constexpr const char* names[]{"~GRAPHICS", "~CONTROLS", "~AUDIO"};
-    for (unsigned i = 0; i < 3; ++i) {
+    constexpr const char* names[]{"~GRAPHICS", "~CONTROLS", "~AUDIO", "~CHEATS"};
+    for (unsigned i = 0; i < (count == 8 ? 4u : 3u); ++i) {
         uint32_t item, value;
         if (!Read(base, uint64_t(items) + ((count == 5 ? 1 : 2) + i) * 4, item) || item != rows.rows[i] ||
             !RefIs(base, item + 0x30, names[i]) ||
@@ -566,17 +569,19 @@ bool EnsureNativePauseEntries(uint8_t* base) {
     if (!key) return false;
     // Reserve local owned references above the cloned call stack. All new
     // objects/strings and their child ownership use the game's original APIs.
-    const uint32_t scratch = thread->ctx->esp - 0x80;
-    std::memset(base + scratch, 0, 0x80);
+    const uint32_t scratch = thread->ctx->esp - 0xA0;
+    std::memset(base + scratch, 0, 0xA0);
     // A leading tilde is the original dynamic-literal contract; unprefixed
     // text is a localization key and an absent key renders an empty string.
     std::memcpy(base + scratch + 0x20, "~GRAPHICS", 10);
     std::memcpy(base + scratch + 0x40, "~CONTROLS", 10);
     std::memcpy(base + scratch + 0x60, "~AUDIO", 7);
+    const unsigned added = !versus && !route.multiplayer && cheats::Local(base).count ? 4 : 3;
+    std::memcpy(base + scratch + 0x80, "~CHEATS", 8);
     X86Context call = *thread->ctx;
     call.esp = scratch - 0x10;
-    uint32_t rows[3]{};
-    for (unsigned i = 0; i < 3; ++i) {
+    uint32_t rows[4]{};
+    for (unsigned i = 0; i < added; ++i) {
         call.ecx = scratch + i * 4;
         kernel::CallGuest(call, 0x138FA, {scratch + 0x20 + i * 0x20});
         const auto allocation = kernel::CallGuest(call, 0x24C546, {0x68});
@@ -593,17 +598,17 @@ bool EnsureNativePauseEntries(uint8_t* base) {
             return false;
         }
     }
-    for (const auto row : rows) {
+    for (unsigned i = 0; i < added; ++i) {
         call.ecx = menu;
-        kernel::CallGuest(call, 0x1EFA66, {row});
+        kernel::CallGuest(call, 0x1EFA66, {rows[i]});
     }
     // Replace Options and unused Xbox Live in the navigation vector. Retain
     // both owned children for the original destructor, but hide and unfocus
     // them because base render/input traversal also walks the child list.
-    uint32_t ordered[9], selected;
-    if (!Field(base, menu, 0x5C, items) || !Span(base, items, (count + 3) * 4) ||
+    uint32_t ordered[10], selected;
+    if (!Field(base, menu, 0x5C, items) || !Span(base, items, (count + added) * 4) ||
         !Field(base, menu, 0x68, selected) || selected >= count) return false;
-    std::memcpy(ordered, base + items, (count + 3) * 4);
+    std::memcpy(ordered, base + items, (count + added) * 4);
     const uint32_t removed[]{ordered[first], ordered[first + 1]};
     for (const auto row : removed) {
         call.ecx = row;
@@ -611,16 +616,16 @@ bool EnsureNativePauseEntries(uint8_t* base) {
         call.ecx = row;
         kernel::CallGuest(call, 0x1E8E77, {0});
     }
-    uint32_t final_rows[9]{};
+    uint32_t final_rows[10]{};
     std::copy_n(ordered, first, final_rows);
-    std::copy_n(rows, 3, final_rows + first);
-    std::copy(ordered + first + 2, ordered + count, final_rows + first + 3);
-    std::memcpy(base + items, final_rows, (count + 3) * 4);
-    const uint16_t final_count = count + 1;
+    std::copy_n(rows, added, final_rows + first);
+    std::copy(ordered + first + 2, ordered + count, final_rows + first + added);
+    std::memcpy(base + items, final_rows, (count + added) * 4);
+    const uint16_t final_count = count + added - 2;
     std::memcpy(base + menu + 0x58, &final_count, sizeof(final_count));
-    // Preserve Restart/Quit selection when the new Audio entry shifts them.
+    // Preserve Restart/Quit selection when the new entries shift them.
     if (selected >= first + 2) {
-        ++selected;
+        selected += added - 2;
         std::memcpy(base + menu + 0x68, &selected, sizeof(selected));
     }
     if (selected == first || selected == first + 1) {
@@ -628,7 +633,7 @@ bool EnsureNativePauseEntries(uint8_t* base) {
         kernel::CallGuest(call, 0x1E8E4F, {base[menu + 0x2E]});
     }
     // Original all-row layout fits the new entries within each authored frame/footer.
-    cached = {base, route.options, main, menu, {rows[0], rows[1], rows[2]}, {removed[0], removed[1]}, false};
+    cached = {base, route.options, main, menu, {rows[0], rows[1], rows[2], rows[3]}, {removed[0], removed[1]}, false};
     DarkwatchInvalidateMenuSnapshot();
     return true;
 }
@@ -674,7 +679,7 @@ uint32_t TakeNativePauseEntry(uint8_t* base, uint32_t expected_options) {
         !AddedRows(cached, base, route.options, main, menu, items, count) ||
         !Field(base, menu, 0x68, selected)) return 0;
     const unsigned first = count == 5 ? 1 : 2;
-    if (selected < first || selected >= first + 3 || !base[cached.rows[selected - first] + 0x54]) return 0;
+    if (selected < first || selected >= first + (count == 8 ? 4 : 3) || !base[cached.rows[selected - first] + 0x54]) return 0;
     cached.consumed = true;
     return selected - first + 1;
 }

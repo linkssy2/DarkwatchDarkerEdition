@@ -1,4 +1,5 @@
 #include "carry_all_weapons.h"
+#include "cheats.h"
 #include "corpse_grab.h"
 #include "controls.h"
 #include "graphics_view.h"
@@ -44,10 +45,10 @@ bool Name(const uint8_t* base, uint64_t at, const char* name) {
     return Read(base, at, text) && text && Span(base, uint64_t(text) + 2, size) &&
         !std::memcmp(base + uint64_t(text) + 2, name, size);
 }
-unsigned Identity(const uint8_t* base, uint64_t at) {
-    constexpr const char* names[]{"BasicPistol", "Revolver", "DoublePistol", "Crossbow",
+constexpr const char* weapon_names[]{"BasicPistol", "Revolver", "DoublePistol", "Crossbow",
         "RocketLauncher", "Rifle", "Shotgun", "SniperRifle", "Scepter"};
-    for (unsigned i = 0; i < std::size(names); ++i) if (Name(base, at, names[i])) return i + 1;
+unsigned Identity(const uint8_t* base, uint64_t at) {
+    for (unsigned i = 0; i < std::size(weapon_names); ++i) if (Name(base, at, weapon_names[i])) return i + 1;
     return 0;
 }
 bool Component(const uint8_t* base, uint32_t actor, uint32_t type, uint32_t& result) {
@@ -216,7 +217,8 @@ uint32_t Native(X86Context& ctx, uint8_t* base, void(*fn)(X86Context&, uint8_t*)
 // The original opening pistol, mounted guns and intentional disarms keep their
 // native paths. Only our added restores and the native Redeemer handoff change.
 int RetentionOwner(const X86Context& ctx, const uint8_t* base, uint32_t inventory, Player& player) {
-    if (darkwatch::GetKeepStartingRevolver() || base != kernel::g_base || !Scratch(ctx, base)) return -1;
+    if (darkwatch::GetKeepStartingRevolver() || darkwatch::cheats::Active(base, darkwatch::cheats::Weapons) ||
+        base != kernel::g_base || !Scratch(ctx, base)) return -1;
     const int ordinal = Owner(base, inventory, player);
     uint8_t local = 0, disabled = 1; uint32_t busy = 1;
     if (ordinal < 0 || !Read(base, PlayerRecord(base, unsigned(ordinal)) + 0x128, local) || local != 1 ||
@@ -276,6 +278,41 @@ void RemoveRetainedStarter(X86Context& ctx, uint8_t* base, uint32_t inventory) {
 }
 } // namespace
 
+const char* DarkwatchCampaignInventory(uint8_t* base, unsigned ordinal, uint32_t actor, unsigned& attempted) {
+    using namespace darkwatch::cheats;
+    Player p;
+    uint32_t busy = 1, active = 0, equipped = 0;
+    if (!Local(base).Has(actor) || !Resolve(base, ordinal, p) || actor != p.actor ||
+        !Read(base, uint64_t(p.inventory) + 0x6C, busy) || busy ||
+        !Read(base, uint64_t(p.primary) + 12, active) || !Weapon(base, active, p, equipped)) return nullptr;
+    unsigned owned = 0;
+    if (!Visit(base, p, [&](uint32_t slot, uint32_t gun) {
+        if (!gun) return true;
+        const unsigned id = Identity(base, uint64_t(gun) + 0x50);
+        if (!id) return true;
+        uint32_t item = 0;
+        if (Name(base, uint64_t(slot) + 4, "stash") || !Weapon(base, gun, p, item)) return false;
+        owned |= 1u << id;
+        return true;
+    })) return nullptr;
+    // 1CF53 and 1D00D transfer reserve (+1DC) to the magazine (+78).
+    // Only top up the equipped weapon using its own authored capacities.
+    auto refill = [&](unsigned offset, unsigned capacity) {
+        uint32_t current = 0, limit = 0;
+        if (Read(base, uint64_t(equipped) + capacity, limit) && limit && limit <= 10000 &&
+            Read(base, uint64_t(equipped) + offset, current) && current < limit)
+            Write(base, equipped + offset, limit);
+    };
+    if (Enabled(Ammo)) refill(0x1DC, 0x84);
+    if (Enabled(Reload)) refill(0x78, 0x88);
+    if (Enabled(Weapons)) for (unsigned i = 0; i < std::size(weapon_names); ++i)
+        if (!((owned | attempted) & (1u << (i + 1)))) {
+            attempted |= 1u << (i + 1);
+            return weapon_names[i];
+        }
+    return nullptr;
+}
+
 void DarkwatchResetWeaponChoices() {
     DarkwatchResetCorpseGrab();
     std::lock_guard lock(pair_mutex);
@@ -308,7 +345,9 @@ DarkwatchWeaponChoices DarkwatchGetWeaponChoices(unsigned port) {
     uint32_t active=0,item=0,game=0,players=0,mode=0; uint8_t online=1;
     if (ordinal<0 || DarkwatchWeaponCycleAction(port)<0 ||
         !Read(base,uint64_t(player.primary)+12,active) || !Weapon(base,active,player,item)) return {};
-    const auto settings=darkwatch::ControlsSnapshot();
+    auto settings=darkwatch::ControlsSnapshot();
+    if (darkwatch::cheats::Active(base, darkwatch::cheats::Weapons))
+        settings.carry_all_weapons = settings.keep_starting_revolver = true;
     const auto pair=LimitedNormalWeapons(base,unsigned(ordinal),player,settings.carry_all_weapons,settings.keep_starting_revolver);
     DarkwatchWeaponChoices result;result.actor=player.actor;result.current=Identity(base,uint64_t(active)+0x50);
     bool disarmed=false;
@@ -388,7 +427,7 @@ X86_FUNC(sub_00094E82) {
     Player player;
     // Free pockets and native duplicate/ammo handling keep their original priority.
     if (!args || (ctx.eax && !base[replaced]) || base[refill] ||
-        (!darkwatch::GetCarryAllWeapons() && cycling_inventory != inventory) ||
+        (!darkwatch::GetCarryAllWeapons() && !darkwatch::cheats::Active(base, darkwatch::cheats::Weapons) && cycling_inventory != inventory) ||
         Owner(base, inventory, player) < 0 || !Scratch(ctx, base)) return;
     const auto identity = Identity(base, uint64_t(message) + 0x18);
     if (!identity) return;
@@ -496,7 +535,9 @@ X86_FUNC(sub_000957A9) {
     }
     uint32_t current = 0, item = 0;
     if (!Read(base, uint64_t(active) + 0xC, current) || !Weapon(base, current, player, item)) { __imp__sub_000957A9(ctx, base); return; }
-    const auto settings = darkwatch::ControlsSnapshot();
+    auto settings = darkwatch::ControlsSnapshot();
+    if (darkwatch::cheats::Active(base, darkwatch::cheats::Weapons))
+        settings.carry_all_weapons = settings.keep_starting_revolver = true;
     bool redeemer = false, disarmed = false;
     if (!Visit(base, player, [&](uint32_t slot, uint32_t actor) {
         const auto identity = Identity(base, uint64_t(actor) + 0x50);

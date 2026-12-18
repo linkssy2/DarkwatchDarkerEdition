@@ -9,6 +9,8 @@ struct ControlsSettings {
     uint32_t mouse_millidegrees = 50;
     uint32_t zoom_sensitivity_percent = 100;
     std::array<bool, 4> sight_toggle{{true, true, true, true}};
+    // -1 preserves the original stick and action-map thresholds.
+    std::array<int, 4> aim_deadzone{{-1, -1, -1, -1}};
     bool aim_assistance = true;
     bool aim_centering = true;
     bool carry_all_weapons = false;

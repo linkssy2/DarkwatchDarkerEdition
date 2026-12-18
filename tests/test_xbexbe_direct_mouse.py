@@ -171,7 +171,25 @@ int main(){
   W(player+0xF4,1066017100);W(player+0x20,0);ZoomCamera(actor);
   uint32_t found=0;bool right=true;CHECK(WalkTarget(memory,0,found,right)&&found==actor&&!right);
   CHECK(!WalkTarget(memory,1,found,right));
+  X86Context pad{};pad.esi=0x3000;pad.edi=0x302C;
+  CHECK(!DarkwatchRawRightAim(pad,memory));
+  controls.aim_deadzone[0]=0;
+  CHECK(DarkwatchRawRightAim(pad,memory)&&!DarkwatchRawLeftAim(pad,memory));
+  X86Context binding{};binding.esi=0x9000;binding.edi=0x7040;binding.ebp=0x9100;binding.eax=0x100;
+  W(0x9004,1);W(0x9008,0);F(0x9108,-.005f);CHECK(DarkwatchRawAimBinding(binding,memory));
+  F(0x9108,0);CHECK(!DarkwatchRawAimBinding(binding,memory));
+  F(0x9108,.005f);W(0x9004,0);CHECK(!DarkwatchRawAimBinding(binding,memory));
   std::memcpy(memory+name+2,"Lefty",6);CHECK(WalkTarget(memory,0,found,right)&&right);
+  CHECK(DarkwatchRawLeftAim(pad,memory)&&!DarkwatchRawRightAim(pad,memory));
+  CHECK(DarkwatchRawAimBinding(binding,memory));
+  memory[0x3121]=1;CHECK(!DarkwatchRawLeftAim(pad,memory));memory[0x3121]=0;
+  controls.aim_deadzone[0]=25;
+  F(0x3028,.25f);F(0x302C,-.625f);F(0x3030,.3f);
+  CHECK(DarkwatchRawLeftAim(pad,memory)&&RF(0x3028)==0&&Near(RF(0x302C),-.5)&&RF(0x3030)==.3f);
+  input::Key('W',true);Frame();CHECK(input::PcActionDown(input::PcAction::MoveForward));
+  CHECK(!DarkwatchRawLeftAim(pad,memory)&&!DarkwatchRawAimBinding(binding,memory));
+  input::Key('W',false);Frame();
+  controls.aim_deadzone[0]=-1;
   for(const char* preset:{"Default","Chieftain","Lefty","Hopalong","Hoss"}){
     std::memset(memory+name+2,0,12);std::memcpy(memory+name+2,preset,std::strlen(preset));
     int interact=-1;CHECK(WalkTarget(memory,0,found,right,&interact));
@@ -188,6 +206,15 @@ int main(){
   W(records+0x130+0xA8,name);W(actor2+0x60,1);W(actor2+0x64,parts+0x100);W(parts+0x104,player+0x200);
   W(player+0x200,0x4227A4);W(player+0x20C,actor2);W(player+0x2F4,1066017100);ZoomCamera(actor2,70,70,0x20000);
   CHECK(WalkTarget(memory,1,found,right)&&found==actor2);CHECK(WalkTarget(memory,0,found,right)&&found==actor);
+  controls.aim_deadzone={0,50,25,-1};
+  for(unsigned port=0;port<4;++port){
+   const unsigned delta=port*0x34;pad.edi=0x302C+delta;
+   W(records+0x130+0x114,port?port:1);
+   F(0x3030+delta,.75f);F(0x3034+delta,-1.f);F(0x3028+delta,.4f);
+   CHECK(DarkwatchRawRightAim(pad,memory)==(port!=3));
+   CHECK(Near(RF(0x3030+delta),port==1?.5:port==2?2./3:.75));
+   CHECK(RF(0x3034+delta)==-1.f&&RF(0x3028+delta)==.4f);
+  }
   W(records+0x130+0x114,0);CHECK(!WalkTarget(memory,0,found,right));W(records+0x130+0x114,1);
   W(records+0x130+0x128,0);W(records+0x130+0x114,~0u);
   CHECK(WalkTarget(memory,0,found,right)&&found==actor);CHECK(!WalkTarget(memory,1,found,right));
@@ -195,7 +222,7 @@ int main(){
  }
  // Walk, jump and derived vampire jump share verified original look callers.
  for(uint32_t r:{0x421FE0u,0x420E50u,0x4223A8u})for(unsigned top=0;top<8;top++){
-  Reset(r);Frame(20,-30);Yaw(-1,top);Pitch(-1.5,top);
+  Reset(r);controls.aim_deadzone[0]=top%2?0:50;Frame(20,-30);Yaw(-1,top);Pitch(-1.5,top);
   Prepare(0,top);NoChange(0);Prepare(1,top);CHECK(!Center());NoChange(1);
  }
  Reset();Frame(-100,100);Yaw(5,7,179,4);Pitch(5,6,79,4); // Original tail, separately tested, clamps this pitch to80.
@@ -320,7 +347,7 @@ int main(){
  CHECK(app::kGame.options.empty()&&app::kGame.load&&app::kGame.save);
  app::kGame.load(memory);app::kGame.save(memory);
  CHECK(controls_load_table==memory&&audio_load_table==memory&&view_load_table==memory&&controls_save_table==memory&&audio_save_table==memory&&view_save_table==memory);
- CHECK(app::kGame.message==darkwatch::ControlsMessage);
+ CHECK(app::kGame.message==DarkwatchOnlineMessage);
  // Each latched pair retains one sensitivity even if the UI changes settings between axes.
  Reset();Frame(20,40);Yaw(-1);controls.mouse_millidegrees=100;Pitch(2);
  Frame(20,40);Yaw(-2);Pitch(4);
@@ -393,6 +420,17 @@ int main(){
 def frontend_fixture(folder):
     # Aiming does not initialize the settings artwork; test that UI separately.
     (folder / "common").mkdir(exist_ok=True)
+    (folder / "common/online_notifications.h").write_text(r"""#pragma once
+#include <cstdint>
+namespace input { struct Pad; }
+inline bool DarkwatchOnlineGuideOpen(){return false;}
+inline void DarkwatchOnlineWindow(void*){}
+inline void DarkwatchOnlineFinalize(){}
+inline bool DarkwatchOnlineMessage(void*,uint32_t,uintptr_t,intptr_t,intptr_t*){return false;}
+inline bool DarkwatchOnlinePad(int,input::Pad&){return false;}
+inline void DarkwatchOnlineNotificationsDraw(){}
+inline void DarkwatchOnlineMenuDraw(){}
+""")
     (folder / "common/settings_skin.h").write_text(
         "#pragma once\nnamespace darkwatch::skin { inline void Finalize() {} }\n")
     (folder / "common/character_preview.h").write_text(
@@ -400,6 +438,7 @@ def frontend_fixture(folder):
 
 
 class DirectMouseTests(unittest.TestCase):
+
     def test_actual_input_and_hooks(self):
         compiler = shutil.which("clang++")
         if not compiler:

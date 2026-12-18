@@ -1,4 +1,4 @@
-# Darkwatch: Darker Edition 0.8.4 — Experimental Linux / Proton
+# Darkwatch: Darker Edition 0.8.5 — Experimental Linux / Proton
 
 **Online play is early / experimental and still has known issues.** Player Two
 enemy hits can fail; enemy, ragdoll, event and cutscene synchronization remain
@@ -296,7 +296,11 @@ It checks for new Linux releases once in the background when the menu opens;
 any notice appears when the menu refreshes. **Check / Install Updates → Check for Updates** checks again
 on request. The standalone `--check-updates` command needs no Steam installation
 or imported game data and never starts Proton.
-Commands are also available:
+For a RecompLauncher installation, choose the optional HD texture file during
+setup. Select the ZIP or its first `.zip.001` part with all parts together.
+The standalone shell commands below use a separate game data directory.
+
+Standalone commands are also available:
 
 ```sh
 ./Darkwatch.sh --import-iso "/home/me/Games/Darkwatch.iso"

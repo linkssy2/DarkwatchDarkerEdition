@@ -313,6 +313,41 @@ call = "DarkwatchBossIntroStart"
 at = 0x0009D154
 call = "DarkwatchSightRelease"
 
+# Campaign-only modifiers. The native cutoffs, death response and chapter
+# selection callbacks remain in the original game.
+[[hook]]
+at = 0x001DE35D
+call = "DarkwatchCheatTick"
+
+# Weapons consume a round either before or after firing. Bypass only
+# the decrement so a single-round magazine never triggers auto reload.
+[[hook]]
+at = 0x0001F4CF
+call = "DarkwatchKeepRound"
+on_true = 0x0001F4D8
+
+[[hook]]
+at = 0x0001F4EC
+call = "DarkwatchKeepRound"
+on_true = 0x0001F4F5
+
+[[hook]]
+at = 0x000AC7AE
+call = "DarkwatchPreventDamage"
+on_true = 0x000ACC78
+
+[[hook]]
+at = 0x000ACAF6
+call = "DarkwatchLethalHit"
+
+[[hook]]
+at = 0x000A19BA
+call = "DarkwatchSuperJump"
+
+[[hook]]
+at = 0x000E6BF3
+call = "DarkwatchCheatChapters"
+
 # Contextual Crouch at the native jump/drop decision; original duration gate retained.
 # Original behavior verified in private regression evidence.
 [[hook]]
@@ -328,6 +363,22 @@ after = true
 at = 0x000A2A50
 call = "DarkwatchObservePitch"
 after = true
+
+# Native per-stick normalization, then the per-binding threshold in the action map.
+[[hook]]
+at = 0x001DE1B7
+call = "DarkwatchRawLeftAim"
+on_true = 0x001DE221
+
+[[hook]]
+at = 0x001DE221
+call = "DarkwatchRawRightAim"
+on_true = 0x001DE291
+
+[[hook]]
+at = 0x001F2416
+call = "DarkwatchRawAimBinding"
+on_true = 0x001F2418
 
 # Eligible vertical mouse activity follows the original manual-input branch.
 [[hook]]

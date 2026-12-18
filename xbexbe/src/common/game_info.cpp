@@ -171,6 +171,44 @@ bool WalkTarget(const uint8_t* base, int port, uint32_t& actor, bool& right_stic
     return false;
 }
 
+int AimDeadzone(uint8_t* base, uint32_t manager, unsigned port, bool left) {
+    uint32_t actor = 0;
+    bool lefty = false;
+    uint8_t blocked = 1;
+    if (port >= 4) return -1;
+    const int percent = darkwatch::ControlsSnapshot().aim_deadzone[port];
+    if (percent < 0 || percent > 50 || !AimField(base, manager, 0x121 + port, blocked) || blocked ||
+        !WalkTarget(base, port, actor, lefty) || lefty != left) return -1;
+    // MergePc replaces P1 left-stick axes with keyboard movement, including
+    // on Lefty. Direct mouse look never enters the stick samples.
+    using input::PcAction;
+    if (!port && left && (input::PcActionDown(PcAction::MoveForward) || input::PcActionDown(PcAction::MoveBackward) ||
+                          input::PcActionDown(PcAction::MoveLeft) || input::PcActionDown(PcAction::MoveRight))) return -1;
+    return percent;
+}
+
+bool RawAimSample(const X86Context& ctx, uint8_t* base, bool left) {
+    // 1DE1A3..1DE351 iterates four 0x34-byte pad samples, EDI points to left Y.
+    uint32_t manager = 0;
+    if (!AimRead(base, 0x4AC174, manager) || manager != ctx.esi) return false;
+    const unsigned offset = ctx.edi - manager - 0x2C;
+    if (offset % 0x34) return false;
+    const int percent = AimDeadzone(base, manager, offset / 0x34, left);
+    if (percent <= 0) return percent == 0;
+    // Match native per-axis normalization without changing the shared manager.
+    const uint64_t address = uint64_t(manager) + offset + (left ? 0x28 : 0x30);
+    float axes[2];
+    if (!AimRead(base, address, axes)) return false;
+    const float threshold = percent / 100.f;
+    for (auto& axis : axes) {
+        if (!std::isfinite(axis)) return false;
+        const float magnitude = std::min(std::abs(axis), 1.f);
+        axis = magnitude <= threshold ? 0.f : std::copysign((magnitude - threshold) / (1.f - threshold), axis);
+    }
+    std::memcpy(base + address, axes, sizeof(axes));
+    return true;
+}
+
 void ApplyWalkInput(int port, input::Pad& pad) {
     uint32_t actor = 0; bool right_stick = false; int interact = -1;
     const bool on_foot = input::GetMouseSnapshot().active && WalkTarget(kernel::g_base, port, actor, right_stick, &interact);
@@ -755,6 +793,27 @@ void ObserveAim(const X86Context& ctx, uint8_t* base, unsigned axis) {
     TraceAim(ctx, base, axis, now, foreground);
 }
 }  // namespace
+
+bool DarkwatchRawLeftAim(X86Context& ctx, uint8_t* base) { return RawAimSample(ctx, base, true); }
+bool DarkwatchRawRightAim(X86Context& ctx, uint8_t* base) { return RawAimSample(ctx, base, false); }
+bool DarkwatchRawAimBinding(X86Context& ctx, uint8_t* base) {
+    // 1DDEEF copies the sample to controller+0x40. 1F23F5 indexes X/Y by
+    // axis + 2*stick. Keep the original branch for zero and invalid samples.
+    if (!(ctx.eax & 0x4100)) return false;
+    uint32_t manager = 0, stick = 0, axis = 0;
+    float value = 0;
+    if (!AimField(base, ctx.esi, 4, stick) || stick > 1 ||
+        !AimField(base, ctx.esi, 8, axis) || axis > 1 ||
+        !AimField(base, ctx.ebp, 8, value) || !std::isfinite(value) || value == 0 ||
+        !AimRead(base, 0x4AC174, manager)) return false;
+    for (unsigned port = 0; port < 4; ++port) {
+        uint32_t controller = 0;
+        if (AimField(base, manager, 0xD4 + port * 16, controller) && controller &&
+            uint64_t(controller) + 0x40 == ctx.edi)
+            return AimDeadzone(base, manager, port, stick == 0) >= 0;
+    }
+    return false;
+}
 
 void DarkwatchObserveYaw(X86Context& ctx, uint8_t* base) { ObserveAim(ctx, base, 0); ApplyMouseAim(ctx, base, 0); }
 void DarkwatchObservePitch(X86Context& ctx, uint8_t* base) { ObserveAim(ctx, base, 1); ApplyMouseAim(ctx, base, 1); }

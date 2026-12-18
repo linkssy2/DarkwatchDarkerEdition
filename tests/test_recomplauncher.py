@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import test_launcher_setup as fixture
@@ -25,10 +26,47 @@ class ManagedSetupTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         self.managed = fixture.setup.managed_root()
 
-    def prepare(self, game=None, enhanced=False):
+    def prepare(self, game=None, enhanced=False, archive=None):
         with contextlib.redirect_stdout(io.StringIO()):
             return adapter.execute(fixture.setup, self.package,
-                                   SimpleNamespace(prepare=True, game=game, enhanced=enhanced))
+                                   SimpleNamespace(prepare=True, game=game, enhanced=enhanced,
+                                                   install_hd_textures=archive))
+
+    def test_enhanced_initial_setup_with_optional_zip(self):
+        archive = self.root / 'HD textures.zip'
+        with zipfile.ZipFile(archive, 'w') as pack:
+            pack.writestr('pack.json', json.dumps(self.catalog))
+            pack.writestr('gameplay-hd/example.dwt', self.texture)
+        with patch.object(fixture.setup.Setup, 'play') as play:
+            self.assertEqual(self.prepare(self.iso, enhanced=True, archive=archive), 0)
+        play.assert_not_called()
+        self.assertTrue((self.managed / 'recomplauncher-ready.json').is_file())
+        self.assertEqual((self.current() / 'gameplay-hd/example.dwt').read_bytes(), self.texture)
+        self.assertEqual(json.loads((self.current() / 'install.json').read_text())['content_profile'], 'enhanced')
+
+    def test_optional_pack_first_setup_retry_and_reuse(self):
+        archive = self.root / 'HD textures.zip.001'
+        marker = self.managed / 'recomplauncher-ready.json'
+        with self.assertRaisesRegex(ValueError, 'parts are missing'):
+            self.prepare(self.iso, archive=archive)
+        self.assertFalse(marker.exists())
+        self.assertTrue((self.current() / 'install.json').is_file())
+        self.iso.unlink()
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as pack:
+            pack.writestr('pack.json', json.dumps(self.catalog))
+            pack.writestr('gameplay-hd/example.dwt', self.texture)
+        split = len(data.getvalue()) // 2 + 1
+        archive.write_bytes(data.getvalue()[:split])
+        second = archive.with_suffix('.002')
+        second.write_bytes(data.getvalue()[split:])
+        with patch.object(fixture.gameplay_hd, 'PART_SIZE', split):
+            self.assertEqual(self.prepare(archive=archive), 0)
+        self.assertTrue(marker.exists())
+        self.assertEqual((self.current() / 'gameplay-hd/example.dwt').read_bytes(), self.texture)
+        archive.unlink()
+        second.unlink()
+        self.assertEqual(self.prepare(archive=archive), 0)
 
     def current(self):
         return self.managed / 'versions' / fixture.setup.MANAGED_VERSION
@@ -112,6 +150,8 @@ class ManagedSetupTests(unittest.TestCase):
     def test_manifest_stable_save_paths_and_opt_in(self):
         manifest = json.loads((fixture.ROOT / 'launcher/recomplauncher.json').read_text())
         self.assertFalse(manifest['prepare']['options'][0]['default'])
+        self.assertTrue(next(i for i in manifest['inputs'] if i['id'] == 'hd_textures')['optional'])
+        self.assertIn('--install-hd-textures={input:hd_textures}', manifest['prepare']['args'])
         for name in manifest['saves']:
             self.assertIn(fixture.setup.MANAGED_VERSION, name)
         self.assertEqual(manifest['prepare']['program'], manifest['start']['program'])

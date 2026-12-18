@@ -25,6 +25,7 @@
 #include "common/graphics_hud.h"
 #include "common/hd_ui.h"
 #include "common/controls.h"
+#include "common/cheats.h"
 #include "common/character_selection.h"
 #include "common/coop_characters.h"
 #include "common/character_preview.h"
@@ -85,6 +86,8 @@ struct AudioRequest { uint32_t options = 0; AudioSettings settings; };
 AudioRequest g_audio_request;
 std::atomic<bool> g_audio_apply_failed{false};
 bool g_controller_layout = false, g_layout_opened = false, g_layout_returned = false;
+std::atomic<uint32_t> g_cheats_owner{0};
+bool g_cheats = false, g_cheats_opened = false;
 input::ControllerFamily g_layout_family = input::ControllerFamily::Xbox;
 input::PadBindings g_pad_draft = input::DefaultPadBindings();
 int g_pad_capture_action = -1, g_pad_binding_focus = -1;
@@ -246,10 +249,11 @@ void SaveChanges() {
 void Close() {
     if (g_confirm) Revert();
     g_open = false;
+    const auto cheats_owner = g_cheats_owner.exchange(0);
     const auto quit_owner = g_quit_owner.exchange(0);
     g_quit_choice = 0;
     g_character_choice = -1;
-    if (g_characters_owner.exchange(0) || quit_owner) {g_leave = false; g_visual = false;}
+    if (g_characters_owner.exchange(0) || quit_owner || cheats_owner) {g_leave = false; g_visual = false;}
     else g_leave = true;
     g_released = false;
     g_block_release = true;
@@ -279,6 +283,7 @@ void ApplyControls() {
         const auto& source = port == unsigned(ControlsPort()) ? g_controls_draft : current;
         pending.weapon_buttons[port] = source.weapon_buttons[port];
         pending.walk_toggle[port] = source.walk_toggle[port];
+        pending.aim_deadzone[port] = source.aim_deadzone[port];
         pending.walk_buttons[port] = source.walk_buttons[port];
         pending.shoulder_buttons[port] = source.shoulder_buttons[port];
         pending.camera_buttons[port] = source.camera_buttons[port];
@@ -530,7 +535,7 @@ void PadNavigation() {
         // A click outside the panel clears ImGui focus; the next pad action must reclaim it.
         if (g_open && !GImGui->NavWindow) {
             auto* window = ImGui::FindWindowByName(g_pause_main ? "Pause" : g_coop ? "Co-op" : g_quit ? "Quit to Desktop" :
-                g_characters ? "Characters" : g_audio ? "Audio" : g_controls ? "Controls" : "Graphics");
+                g_characters ? "Characters" : g_audio ? "Audio" : g_cheats ? "Cheats" : g_controls ? "Controls" : "Graphics");
             if (window && window->WasActive) ImGui::FocusWindow(window, ImGuiFocusRequestFlags_RestoreFocusedChild);
         }
         GImGui->NavDisableHighlight = false;
@@ -734,6 +739,57 @@ void ControllerLayoutContent(float scale) {
         ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {g_controller_layout = false; g_layout_returned = true;}
 }
 
+bool CampaignCheatsAvailable() {
+    return g_cheats_owner.load() || (g_original_draft.paused && !g_original_draft.multiplayer && cheats::Local(mem::Base()).count != 0);
+}
+
+void CheatsContent(float scale) {
+    constexpr const char* labels[]{"GOD MODE", "INFINITE AMMO", "NO RELOAD", "UNLOCK ALL WEAPONS",
+        "UNLOCK ALL CHAPTERS", "INFINITE BLOOD POWERS", "GROUND POUND ANYTIME", "SUPER JUMP", "ONE-HIT KILLS"};
+    static_assert(std::size(labels) == cheats::Count);
+    const float extra = ImGui::GetWindowHeight() - 600 * scale;
+    ImGui::SetCursorPos({0, 132 * scale});
+    // Leave space for both choices when the lowest visible toggle opens.
+    ImGui::BeginChild("Cheats scroll", {938 * scale, 264 * scale + extra}, ImGuiChildFlags_NavFlattened);
+    SettingsLayout layout(scale);
+    layout.Section("CAMPAIGN");
+    for (unsigned i = 0; i < cheats::Count; ++i) {
+        if (i == cheats::Blood) layout.Section("POWERS AND COMBAT");
+        {
+            MenuRow row(labels[i], layout.Row(), scale);
+            ImGui::PushID(int(i));
+            bool value = cheats::Enabled(cheats::Option(i));
+            const bool before = value;
+            if (!i && g_cheats_opened) { ImGui::SetScrollY(0); ImGui::SetKeyboardFocusHere(); }
+            Toggle("##cheat", value);
+            if (i + 1 == cheats::Count && ImGui::IsItemFocused() && GImGui->NavJustMovedToId == ImGui::GetItemID())
+                ImGui::SetScrollY(layout.y * scale);
+            if (before != value && CampaignCheatsAvailable()) {
+                if (value) cheats::options.fetch_or(1u << i);
+                else cheats::options.fetch_and(~(1u << i));
+            }
+            ImGui::PopID();
+        }
+        if (i == cheats::Weapons) layout.Help("Granted weapons can stay in your saved inventory.");
+        if (i == cheats::Chapters) layout.Help("Return to Chapter Select to choose any chapter.");
+    }
+    // The drawn border extends below the combo's item bounds. Include the
+    // complete row and its bottom gutter in the child scroll range.
+    ImGui::SetCursorPos({0, layout.y * scale});
+    ImGui::Dummy({0, 1});
+    ImGui::EndChild();
+    g_cheats_opened = false;
+    ImGui::SetCursorPos({220 * scale, 452 * scale + extra});
+    Hint("Solo and local co-op only. Switches reset when the game exits.");
+    ImGui::SetCursorPos({220 * scale, 508 * scale + extra});
+    if (MenuButton("DISABLE ALL", {300 * scale, 39 * scale})) cheats::options = 0;
+    ImGui::SameLine(720 * scale);
+    if (MenuButton("BACK", {192 * scale, 39 * scale}) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+        GamepadBack() || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        Close();
+    }
+}
+
 void ControlsContent(float scale, bool just_opened) {
     const float extra_height = ImGui::GetWindowHeight() - 600 * scale;
     const bool player_two = PlayerTwoControls();
@@ -787,6 +843,11 @@ void ControlsContent(float scale, bool just_opened) {
                       g_original_draft.sensitivity_min, g_original_draft.sensitivity_max); }
     ImGui::EndDisabled();
     if (!g_original_draft.controls_available) layout.Help("Original settings are unavailable on this page.");
+    { MenuRow row("AIM DEADZONE", layout.Row(), scale);
+      auto& percent = g_controls_draft.aim_deadzone[ControlsPort()];
+      ImGui::SliderInt("##aim deadzone", &percent, -1, 50, percent < 0 ? "DEFAULT" : "%d%%",
+                       ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput); }
+    layout.Help("Aim stick only. Far left restores the original deadzone. Raise the percentage to reduce drift.");
     layout.Place();
     if (g_layout_returned) {ImGui::SetKeyboardFocusHere(); g_layout_returned = false;}
     if (MenuButton("CONTROLLER LAYOUT...")) {
@@ -894,6 +955,7 @@ void ControlsContent(float scale, bool just_opened) {
             for (unsigned port = 1; port < 4; ++port) {
                 g_controls_draft.weapon_buttons[port] = previous.weapon_buttons[port];
                 g_controls_draft.walk_toggle[port] = previous.walk_toggle[port];
+                g_controls_draft.aim_deadzone[port] = previous.aim_deadzone[port];
                 g_controls_draft.walk_buttons[port] = previous.walk_buttons[port];
                 g_controls_draft.shoulder_buttons[port] = previous.shoulder_buttons[port];
                 g_controls_draft.camera_buttons[port] = previous.camera_buttons[port];
@@ -1169,6 +1231,12 @@ void DarkwatchCharactersOpen(uint32_t owner) {
     g_leave = false; g_visual = true; g_released = false; g_pad = 0;
 }
 
+void DarkwatchCheatsOpen(uint32_t owner) {
+    if (!owner || g_cheats_owner.load() == owner) return;
+    g_cheats_owner = owner;
+    g_leave = false; g_visual = true; g_released = false; g_pad = 0;
+}
+
 void DarkwatchDesktopQuitOpen(uint32_t owner) {
     if (!owner || g_quit_owner.load() == owner) return;
     g_quit_choice = 0;
@@ -1257,6 +1325,11 @@ void DarkwatchGraphicsPad(int port, input::Pad& pad) {
                 }
             } else if (choice == -2) g_character_choice = -2;
         }
+        const auto cheats_owner = g_cheats_owner.load();
+        if (cheats_owner && darkwatch::CharacterMenuOwner(mem::Base()) != cheats_owner) {
+            g_cheats_owner = 0;
+            g_block_release = true;
+        }
         const auto quit_owner = g_quit_owner.load();
         if (quit_owner && darkwatch::CharacterMenuOwner(mem::Base()) != quit_owner) {
             g_quit_owner = 0;
@@ -1276,8 +1349,8 @@ void DarkwatchGraphicsPad(int port, input::Pad& pad) {
         const auto entry = darkwatch::TakeNativePauseEntry(mem::Base(), state.options);
         bool controls = state.route == darkwatch::GraphicsMenuRoute::Controls;
         bool visual = state.route == darkwatch::GraphicsMenuRoute::Visual || state.route == GraphicsMenuRoute::Audio ||
-                      controls || state.multiplayer_pause || g_characters_owner.load() || g_quit_owner.load() || coop.owner;
-        const uint32_t owner_port = coop.owner || g_characters_owner.load() || g_quit_owner.load() ? 0 : state.paused ? state.input_port :
+                      controls || state.multiplayer_pause || g_characters_owner.load() || g_cheats_owner.load() || g_quit_owner.load() || coop.owner;
+        const uint32_t owner_port = coop.owner || g_characters_owner.load() || g_cheats_owner.load() || g_quit_owner.load() ? 0 : state.paused ? state.input_port :
             state.route == GraphicsMenuRoute::Hidden ? g_navigation_port.load() : 0;
         if (g_navigation_port.exchange(owner_port) != owner_port) {
             g_pad = 0; g_released = false;
@@ -1291,7 +1364,7 @@ void DarkwatchGraphicsPad(int port, input::Pad& pad) {
                 (!controls || !state.paused || state.options != g_pause_owner || state.page != g_pause_page)) {
                 g_pause_owner = g_pause_page = g_pause_entry = 0;
             }
-            if (controls && state.paused && entry >= 1 && entry <= 3) {
+            if (controls && state.paused && entry >= 1 && entry <= 4) {
                 g_pause_owner = state.options; g_pause_page = state.page; g_pause_entry = entry;
             }
             g_original_controls = state;
@@ -1396,10 +1469,13 @@ void DarkwatchGraphicsUi(double fps) {
     g_audio = state.route == GraphicsMenuRoute::Audio || (g_controls && pause_entry == 3);
     g_characters = g_characters_owner.load() != 0;
     g_quit = g_quit_owner.load() != 0;
-    g_options = g_coop ? coop.owner : g_characters ? g_characters_owner.load() : state.options;
+    const auto cheats_owner = g_cheats_owner.load();
+    g_cheats = cheats_owner || (g_controls && pause_entry == 4 && !state.multiplayer && cheats::Local(mem::Base()).count);
+    g_options = cheats_owner ? cheats_owner : g_coop ? coop.owner : g_characters ? g_characters_owner.load() : state.options;
     g_subtitles_available = state.subtitles_available;
-    bool visible = (state.route == GraphicsMenuRoute::Visual || g_controls || g_audio || g_characters || g_quit || g_coop || g_pause_main) && !g_leave && !g_configuring;
+    bool visible = (state.route == GraphicsMenuRoute::Visual || g_controls || g_audio || g_characters || g_quit || g_cheats || g_coop || g_pause_main) && !g_leave && !g_configuring;
     if (!visible) {
+        g_cheats = false;
         if (g_confirm) Revert();
         g_open = false;
         g_controller_layout = false;
@@ -1508,12 +1584,13 @@ void DarkwatchGraphicsUi(double fps) {
     ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, {.55f,.04f,.05f,.8f});
     ImGui::PushFont(g_body);
     const bool controls_page = g_controls && !g_page_graphics && !g_audio;
-    ImGui::Begin(g_pause_main ? "Pause" : g_coop ? "Co-op" : g_quit ? "Quit to Desktop" : g_characters ? "Characters" : g_audio ? "Audio" : g_controls ? "Controls" : "Graphics", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    g_cheats_opened = just_opened && g_cheats;
+    ImGui::Begin(g_pause_main ? "Pause" : g_coop ? "Co-op" : g_quit ? "Quit to Desktop" : g_characters ? "Characters" : g_audio ? "Audio" : g_cheats ? "Cheats" : g_controls ? "Controls" : "Graphics", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::SetWindowFontScale(1);
     skin::Frame(ImGui::GetWindowDrawList(), {pos.x, pos.y + 60 * scale}, {size.x, size.y - 60 * scale});
     ImGui::PushFont(g_title);
     if (g_controller_layout) ImGui::SetWindowFontScale(.75f);
-    const char* title = language::Text(g_pause_main ? "PAUSE" : g_coop ? "CO-OP" : g_quit ? "QUIT TO DESKTOP" : g_characters ? "CHOOSE CHARACTER" : g_audio ? "AUDIO" : g_controller_layout ? "CONTROLLER LAYOUT" : controls_page ? "CONTROLS" : "GRAPHICS");
+    const char* title = language::Text(g_pause_main ? "PAUSE" : g_coop ? "CO-OP" : g_quit ? "QUIT TO DESKTOP" : g_characters ? "CHOOSE CHARACTER" : g_audio ? "AUDIO" : g_controller_layout ? "CONTROLLER LAYOUT" : g_cheats ? "CHEATS" : controls_page ? "CONTROLS" : "GRAPHICS");
     const float title_width = ImGui::CalcTextSize(title).x;
     const float title_room = size.x - 128 * scale;
     if (title_width > title_room) ImGui::SetWindowFontScale(ImGui::GetCurrentWindow()->FontWindowScale * title_room / title_width);
@@ -1570,11 +1647,12 @@ void DarkwatchGraphicsUi(double fps) {
         ImGui::End(); ImGui::PopFont(); ImGui::PopStyleColor(23); ImGui::PopStyleVar(5);
         return;
     }
-    if (g_coop || g_characters || controls_page || g_audio) {
+    if (g_coop || g_characters || g_cheats || controls_page || g_audio) {
         if (g_coop) CoopContent(scale, just_opened, coop);
         else if (g_audio) AudioContent(scale, just_opened);
         else if (g_characters) CharactersContent(scale, just_opened);
         else if (g_controller_layout) ControllerLayoutContent(scale);
+        else if (g_cheats) CheatsContent(scale);
         else ControlsContent(scale, just_opened);
         ImGui::End(); ImGui::PopFont(); ImGui::PopStyleColor(23); ImGui::PopStyleVar(5);
         return;

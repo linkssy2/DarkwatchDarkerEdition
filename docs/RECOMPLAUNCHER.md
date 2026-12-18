@@ -10,6 +10,14 @@ enhanced models and animations are optional and off by default. This is a fresh
 installation choice; subsequent preparation preserves the installed choice.
 Original game files are never distributed with the package.
 
+For HD gameplay textures, select the optional texture archive during setup.
+Choose the complete ZIP or the first `.zip.001` with all parts in the same
+folder. Preparation imports the game first, then verifies and installs the
+pack. If a part is missing, restore it and retry setup or clear the optional
+input. Enable **HD Textures** in Graphics. For existing managed installs,
+use RecompLauncher launch options once with `--install-hd-textures "FULL_PATH"`
+and remove the option afterward. The standalone launcher uses separate data.
+
 Managed data lives under `RECOMPLAUNCHER_DATA/GameData`. A fixed managed version
 directory keeps settings and saves at stable paths for the external launcher's
 settings editor and backup system. Backups cover the HDD save directory and

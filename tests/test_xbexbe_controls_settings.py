@@ -154,10 +154,18 @@ int main(){
   CHECK(!defaults.walk_toggle[0]&&!defaults.walk_toggle[1]&&defaults.walk_buttons[0]==-1&&defaults.walk_buttons[1]==-1);
   CHECK(defaults.weapon_wheel);
   auto walk=defaults;walk.walk_toggle[1]=true;walk.walk_buttons={6,8,-1,-1};walk.keep_starting_revolver=true;walk.weapon_wheel=false;
+  for(int percent:defaults.aim_deadzone)CHECK(percent==-1);
+  Write("aim_deadzone=[true,false,false,true]\n");app::Load();
+  CHECK((ControlsSnapshot().aim_deadzone==std::array<int,4>{-1,0,0,-1}));
+  Write("aim_deadzone=[-2,51,10,50]\n");app::Load();
+  CHECK((ControlsSnapshot().aim_deadzone==std::array<int,4>{-1,-1,10,50}));
+  for(int invalid:{-2,51}){auto bad=walk;bad.aim_deadzone[2]=invalid;CHECK(!ControlsApply(bad));}
+  walk.aim_deadzone={0,-1,13,50};
   CHECK(ControlsApply(walk)&&app::Save());CHECK(GetKeepStartingRevolver());
   CHECK(ControlsApply(defaults));app::Load();auto loaded=ControlsSnapshot();
   CHECK(loaded.walk_toggle==walk.walk_toggle&&loaded.walk_buttons==walk.walk_buttons&&loaded.keep_starting_revolver);
   CHECK(!loaded.weapon_wheel);
+  CHECK(loaded.aim_deadzone==walk.aim_deadzone);
   for(int invalid:{-2,4,5,16}){auto bad=walk;bad.walk_buttons[0]=invalid;CHECK(!ControlsApply(bad));}
   auto bad=walk;bad.weapon_buttons[1][0]=8;CHECK(!ControlsApply(bad));
   uint64_t now=5000000;

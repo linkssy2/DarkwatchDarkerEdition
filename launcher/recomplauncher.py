@@ -31,10 +31,7 @@ def execute(backend, package, args):
     marker = backend.safe_path(root, "recomplauncher-ready.json")
     with backend.exclusive(root):
         archive = getattr(args, "install_hd_textures", None)
-        if archive is not None:
-            result = setup.install_hd_textures(archive)
-            print(result["message"], flush=True)
-            return 0
+        current = None
         if args.prepare:
             marker.unlink(missing_ok=True)
             current = setup.active()
@@ -46,6 +43,17 @@ def execute(backend, package, args):
                 if not args.game:
                     raise ValueError("Choose your supported original Xbox Darkwatch ISO to prepare this copy.")
                 setup.import_iso(args.game, profile="enhanced" if args.enhanced else "original")
+        if archive is not None:
+            if not archive.is_absolute() and not archive.is_file():
+                archive = Path(__file__).resolve().parent / archive
+            # A repeat preparation can reuse a verified pack after downloads are removed.
+            reuse = current and not archive.exists() and setup.hd_status(current, full=True)
+            if not reuse:
+                result = setup.install_hd_textures(archive)
+                print(result["message"], flush=True)
+            if not args.prepare:
+                return 0
+        if args.prepare:
             backend.write_json(marker, {"package_sha256": setup.package_sha256})
             print("progress 1 Already built" if current else "progress 1 Ready to play", flush=True)
             return 0
