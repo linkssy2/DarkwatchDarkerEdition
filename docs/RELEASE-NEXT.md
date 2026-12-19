@@ -1,3 +1,3 @@
-# Release 0.8.6
+# Release 0.8.7
 
-See [release notes](RELEASE-0.8.6.md). Linux/Proton remains experimental.
+See [release notes](RELEASE-0.8.7.md). Linux/Proton remains experimental.

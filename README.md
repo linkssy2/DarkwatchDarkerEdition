@@ -1,10 +1,10 @@
-> Online multiplayer is early/experimental. Player Two damage and campaign synchronization have known issues. Authenticated Xbox Live is unverified. See [0.8.6 notes](docs/RELEASE-0.8.6.md).
+> Online multiplayer is early/experimental. Player Two damage and campaign synchronization have known issues. Authenticated Xbox Live is unverified. See [0.8.7 notes](docs/RELEASE-0.8.7.md).
 
-# Darkwatch: Darker Edition 0.8.6 source
+# Darkwatch: Darker Edition 0.8.7 source
 
 This source snapshot is prepared for the Windows and experimental Linux/Proton
-[0.8.6 release](https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.8.6).
-See [changes and installation](docs/RELEASE-0.8.6.md), [building](docs/BUILDING.md),
+[0.8.7 release](https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.8.7).
+See [changes and installation](docs/RELEASE-0.8.7.md), [building](docs/BUILDING.md),
 [code map](docs/CODE_MAP.md) and [credits](CREDITS.md).
 
 Supply your own supported original Xbox disc. This is the maintained host
@@ -13,7 +13,6 @@ files, generated game C++, saves, caches and private gameplay captures are absen
 The official runtime is built with `./scripts/build-xbexbe.ps1 -Release -Online` after
 the initial dependency build described in BUILDING.md. Keep the Release profile
 for player packages; development-only code paths are not shipped features.
-Online co-op remains separate development work and is unavailable in this release.
 
 The existing 0.7 HD pack remains compatible and is not included in this source
 archive. Text, dialogue and compatible movie voices for Spanish, French, German

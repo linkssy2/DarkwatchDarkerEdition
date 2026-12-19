@@ -78,6 +78,18 @@ int main(int argc,char**argv){
 '''.replace('FIXTURE_HASH', hashlib.sha1(XBE).hexdigest())
 
 FILE_DRIVER = r'''
+static void CheckMediaDate(const char* path){
+ using namespace kernel;
+ constexpr uint64_t epoch=126227808000000000ull;
+ Name(path);CHECK(Call(210,{0x300,0x800})==kSuccess);
+ CHECK(R64(0x800)==epoch);
+ auto h=Open(path,0x20);
+ for(unsigned cls:{4u,34u}){
+  CHECK(Call(211,{h,0x220,0x800,56,cls})==kSuccess);
+  CHECK(R64(0x800)==epoch);
+ }
+ CHECK(CloseHandle(h));
+}
 static void Listing(const char* filename,uint64_t size){
  using namespace kernel;auto h=Open("D:\\",0x21);Name(filename);
  CHECK(Call(207,{h,0,0,0,0x220,0x800,512,1,0x400,1})==kSuccess);
@@ -95,8 +107,19 @@ int main(int argc,char**argv){
  Write(assets/"packfile.pck","Prepared pack");Write(assets/"Movies1.pck","Stale local movie");
  Write(es/"packfile.pck","Spanish pack");Write(es/"audioDlg.pck","Spanish dialogue");
  MountDefaults(assets.string(),(root/"data").string());
+ // #78: a 1980 extracted file and a near-zero XDVDFS volume date.
+ namespace fs=std::filesystem;
+ const auto old=fs::file_time_type::clock::from_sys(std::chrono::sys_days{std::chrono::year{1980}/1/1});
+ fs::last_write_time(assets/"packfile.pck",old);
+ CheckMediaDate("D:\\packfile.pck");
+ CHECK(fs::last_write_time(assets/"packfile.pck")==old);
+ CHECK(GuestFileTime(0,true)==126227808000000000ull);
+ CHECK(GuestFileTime(~0ull,true)==126227808000000000ull);
+ CHECK(GuestFileTime(126227808000000001ull,true)==126227808000000001ull);
  auto disc=std::make_unique<Disc>();std::string error;CHECK(disc->Open(root/"game.iso",error));
  disc->SetOverrides({"packfile.pck"});MountDisc(std::move(disc));
+ CheckMediaDate("D:\\Movies1.pck");
+ CheckMediaDate("D:\\packfile.pck");
  Read("D:\\packfile.pck","Prepared pack");Read("D:\\PACKFILE.PCK","Prepared pack");
  Read("D:\\Movies1.pck","Disc movie");Read("D:\\audioDlg.pck","English disc dialogue");
  Listing("packfile.pck",13);Listing("Movies1.pck",10);Listing("audioDlg.pck",21);
@@ -118,6 +141,9 @@ int main(int argc,char**argv){
  // Saves remain writable and never redirect into either overlay.
  CreateSymbolicLink("\\??\\E:","\\Device\\Harddisk0\\Partition1");
  const auto save=Resolve("E:\\packfile.pck",0);Write(save.host,"Save data");
+ fs::last_write_time(save.host,old);
+ Name("E:\\packfile.pck");CHECK(Call(210,{0x300,0x800})==kSuccess);
+ CHECK(R64(0x800)<126227808000000000ull);
  h=Open("E:\\packfile.pck",0x20);CHECK(!FileFromHandle(h)->read_only);
  CHECK(Rename(h,"D:\\packfile.pck")==kAccessDenied);CHECK(CloseHandle(h));
  Read("E:\\packfile.pck","Save data");

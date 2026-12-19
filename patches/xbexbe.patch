@@ -7425,7 +7425,7 @@ index 34bc1ad..b6b332d 100644
  
  // D: from a disc image instead of a folder, set before Boot
 diff --git a/runtime/kernel/files.cpp b/runtime/kernel/files.cpp
-index e34ffbb..a608c11 100644
+index e34ffbb..983209a 100644
 --- a/runtime/kernel/files.cpp
 +++ b/runtime/kernel/files.cpp
 @@ -19,6 +19,7 @@ namespace {
@@ -7436,7 +7436,7 @@ index e34ffbb..a608c11 100644
  constexpr char kCdRom[] = "\\DEVICE\\CDROM0";
  
  std::string Upper(std::string s) {
-@@ -72,12 +73,14 @@ struct File : Object {
+@@ -72,12 +73,15 @@ struct File : Object {
      FILE* fp = nullptr;
      const Disc::Entry* entry = nullptr;  // on the disc image instead of a host path
      bool dir = false;
@@ -7448,10 +7448,37 @@ index e34ffbb..a608c11 100644
      bool listed = false;
      bool delete_on_close = false;
 +    bool read_only = false;  // optional disc overlay; host save files remain writable
++    bool game_media = false;
      std::mutex io;  // threads sharing a handle: seek and transfer stay together
      File() : Object(ObjType::File) {}
      ~File() override {
-@@ -148,8 +151,9 @@ void Seek(FILE* fp, uint64_t pos) {
+@@ -107,14 +111,22 @@ void FillNetworkInfo(uint32_t out, uint64_t t, uint64_t size, bool dir) {
+     W32(out + 0x30, dir ? 0x10 : 0x80);  // FILE_ATTRIBUTE_DIRECTORY or NORMAL
+ }
+ 
+-void FillNetworkInfo(uint32_t out, const fs::path& p) {
++// Darkwatch packs disc dates relative to 2001 (WinFile.cpp:211). Repacked
++// XDVDFS images and extracted files can carry zero or pre-epoch dates.
++uint64_t GuestFileTime(uint64_t ticks, bool game_media) {
++    constexpr uint64_t epoch = 126227808000000000ull; // 2001-01-01 UTC, FILETIME
++    return game_media && (ticks < epoch || ticks >> 63) ? epoch : ticks;
++}
++
++void FillNetworkInfo(uint32_t out, const fs::path& p, bool game_media) {
+     std::error_code ec;
+     bool dir = fs::is_directory(p, ec);
+-    FillNetworkInfo(out, ToFileTime(fs::last_write_time(p, ec)), dir ? 0 : fs::file_size(p, ec), dir);
++    FillNetworkInfo(out, GuestFileTime(ToFileTime(fs::last_write_time(p, ec)), game_media),
++                    dir ? 0 : fs::file_size(p, ec), dir);
+ }
+ 
+ void FillNetworkInfo(uint32_t out, const Disc::Entry& e) {
+-    FillNetworkInfo(out, MountedDisc()->Time(), e.dir ? 0 : e.size, e.dir);
++    FillNetworkInfo(out, GuestFileTime(MountedDisc()->Time(), true), e.dir ? 0 : e.size, e.dir);
+ }
+ 
+ bool WildMatch(const std::string& pat, const std::string& s) {
+@@ -148,8 +160,9 @@ void Seek(FILE* fp, uint64_t pos) {
  
  void IoStatus(uint32_t iosb, uint32_t status, uint32_t info) {
      if (!iosb) return;
@@ -7462,7 +7489,7 @@ index e34ffbb..a608c11 100644
  }
  
  std::shared_ptr<File> FileFromHandle(uint32_t h) {
-@@ -190,6 +194,11 @@ std::string ReadCString(uint32_t va, size_t max) {
+@@ -190,6 +203,11 @@ std::string ReadCString(uint32_t va, size_t max) {
      return s;
  }
  
@@ -7474,11 +7501,12 @@ index e34ffbb..a608c11 100644
  void MountDefaults(const std::string& game_dir, const std::string& data_dir) {
      std::lock_guard<std::mutex> lock(g_links_lock);
      fs::path d = data_dir;
-@@ -232,8 +241,12 @@ struct Target {
+@@ -232,8 +250,13 @@ struct Target {
      std::string host;                    // empty on the disc image or unmapped
      bool disc = false;                   // on the mounted disc image
      const Disc::Entry* entry = nullptr;  // there: the file or folder, null when missing
 +    bool read_only = false;
++    bool game_media = false;
  };
  
 +// Data, append, EA, attributes, delete, security and generic write/all access.
@@ -7487,32 +7515,34 @@ index e34ffbb..a608c11 100644
  Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
      std::string p = Normalize(xbox_path);
      if (root_handle) {
-@@ -271,8 +284,22 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
+@@ -271,9 +294,23 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
      // no Xbox name holds ':', and fs::path would take "D:" as a host drive
      for (auto& part : parts)
          if (part.find(':') != std::string::npos) return {};
 -    if (best->first == kCdRom)
 -        if (const Disc* disc = MountedDisc()) return {{}, true, disc->Find(parts)};
+-    return {MatchCase(best->second, parts).string()};
 +    if (best->first == kCdRom) {
 +        // Disc-root media only: never redirect saves, nested paths or traversal.
 +        if (!g_game_overlay.empty() && parts.size() == 1 && parts[0] != "." && parts[0] != "..") {
 +            const auto replacement = MatchCase(g_game_overlay, parts);
 +            std::error_code ec;
-+            if (fs::is_regular_file(replacement, ec)) return {replacement.string(), false, nullptr, true};
++            if (fs::is_regular_file(replacement, ec)) return {replacement.string(), false, nullptr, true, true};
 +        }
 +        if (const Disc* disc = MountedDisc()) {
 +            if (parts.size() == 1 && std::any_of(disc->Overrides().begin(), disc->Overrides().end(),
 +                    [&](const auto& name) { return Upper(name) == Upper(parts[0]); })) {
 +                // A declared prepared file must never fall back to its retail version.
-+                return {MatchCase(best->second, parts).string(), false, nullptr, true};
++                return {MatchCase(best->second, parts).string(), false, nullptr, true, true};
 +            }
-+            return {{}, true, disc->Find(parts)};
++            return {{}, true, disc->Find(parts), false, true};
 +        }
 +    }
-     return {MatchCase(best->second, parts).string()};
++    return {MatchCase(best->second, parts).string(), false, nullptr, false, best->first == kCdRom};
  }
  
-@@ -293,6 +320,7 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
+ // the disc image is read only: nothing on it is created, replaced or written
+@@ -293,6 +330,7 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
          return kFileIsADirectory;
      }
      auto f = std::make_shared<File>();
@@ -7520,7 +7550,7 @@ index e34ffbb..a608c11 100644
      f->xbox = Normalize(name);
      f->entry = e;
      f->dir = e->dir;
-@@ -328,6 +356,11 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+@@ -328,6 +366,11 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
      std::string name = ObjectName(attrs, &root);
      Target t = Resolve(name, root);
      if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, disposition, options);
@@ -7532,7 +7562,7 @@ index e34ffbb..a608c11 100644
      const std::string& host = t.host;
      if (host.empty()) {
          LOGW("NtCreateFile: no mapping for %s", name.c_str());
-@@ -356,6 +389,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+@@ -356,9 +399,11 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
              return kFileIsADirectory;
          }
          auto f = std::make_shared<File>();
@@ -7540,7 +7570,11 @@ index e34ffbb..a608c11 100644
          f->host = host;
          f->xbox = Normalize(name);
          f->dir = true;
-@@ -406,6 +440,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
++        f->game_media = t.game_media;
+         W32(handle_out, NewHandle(f));
+         IoStatus(iosb, kSuccess, info);
+         return kSuccess;
+@@ -406,6 +451,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
          IoStatus(iosb, kObjectPathNotFound, 0);
          return kObjectPathNotFound;
      }
@@ -7548,7 +7582,7 @@ index e34ffbb..a608c11 100644
      FILE* fp = std::fopen(host.c_str(), mode);
      if (!fp && std::string(mode) == "r+b") fp = std::fopen(host.c_str(), "rb");  // read only media
      if (!fp) {
-@@ -414,9 +449,11 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+@@ -414,9 +460,12 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
          return kAccessDenied;
      }
      auto f = std::make_shared<File>();
@@ -7557,10 +7591,11 @@ index e34ffbb..a608c11 100644
      f->xbox = Normalize(name);
      f->fp = fp;
 +    f->read_only = t.read_only;
++    f->game_media = t.game_media;
      f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
      W32(handle_out, NewHandle(f));
      IoStatus(iosb, kSuccess, info);
-@@ -431,6 +468,10 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
+@@ -431,6 +480,10 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
      std::string name = ObjectName(attrs, &root);
      Target t = Resolve(name, root);
      if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
@@ -7571,7 +7606,7 @@ index e34ffbb..a608c11 100644
      const std::string& host = t.host;
      std::error_code ec;
      if (host.empty() || !fs::exists(host, ec)) {
-@@ -439,22 +480,23 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
+@@ -439,22 +492,24 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
          return host.empty() ? kObjectPathNotFound : kObjectNameNotFound;
      }
      auto f = std::make_shared<File>();
@@ -7579,6 +7614,7 @@ index e34ffbb..a608c11 100644
      f->host = host;
      f->xbox = Normalize(name);
 +    f->read_only = t.read_only;
++    f->game_media = t.game_media;
      f->dir = fs::is_directory(host, ec);
      if (!f->dir) {
 -        f->fp = std::fopen(host.c_str(), "r+b");
@@ -7599,7 +7635,7 @@ index e34ffbb..a608c11 100644
  static uint32_t Finish(File& f, uint32_t status, uint32_t n, uint32_t event, uint32_t apc, uint32_t apc_ctx, uint32_t iosb) {
      IoStatus(iosb, status, n);
      SetEvent(f);
-@@ -467,30 +509,113 @@ static uint64_t Offset(File& f, uint32_t off) {
+@@ -467,30 +522,113 @@ static uint64_t Offset(File& f, uint32_t off) {
      return o >= 0 ? uint64_t(o) : f.pos;
  }
  
@@ -7732,7 +7768,7 @@ index e34ffbb..a608c11 100644
  }
  
  KERNEL_EXPORT(219, NtReadFile, 8) { return Transfer(a, false, 0); }
-@@ -503,12 +628,10 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
+@@ -503,39 +641,40 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
      uint32_t h = a[0], iosb = a[1], out = a[2], len = a[3], cls = a[4];
      auto f = FileFromHandle(h);
      if (!f) return kInvalidHandle;
@@ -7748,7 +7784,10 @@ index e34ffbb..a608c11 100644
      std::memset(HostPtr(out), 0, len);
      switch (cls) {
          case 4: {  // FileBasicInformation
-@@ -518,13 +641,15 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
+             uint64_t t = f->entry ? MountedDisc()->Time() : ToFileTime(fs::last_write_time(f->host, ec));
++            t = GuestFileTime(t, f->entry || f->game_media);
+             for (int i = 0; i < 4; i++) W64(out + i * 8, t);
+             W32(out + 0x20, f->dir ? 0x10 : 0x80);
              IoStatus(iosb, kSuccess, 0x28);
              return kSuccess;
          }
@@ -7765,8 +7804,11 @@ index e34ffbb..a608c11 100644
          case 14:  // FilePositionInformation
              W64(out, f->pos);
              IoStatus(iosb, kSuccess, 8);
-@@ -534,8 +659,8 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
-             else FillNetworkInfo(out, f->host);
+             return kSuccess;
+         case 34:  // FileNetworkOpenInformation
+             if (f->entry) FillNetworkInfo(out, *f->entry);
+-            else FillNetworkInfo(out, f->host);
++            else FillNetworkInfo(out, f->host, f->game_media);
              IoStatus(iosb, kSuccess, 0x38);
              return kSuccess;
 -        case 22:  // FileModeInformation
@@ -7776,7 +7818,7 @@ index e34ffbb..a608c11 100644
              IoStatus(iosb, kSuccess, 4);
              return kSuccess;
          default:
-@@ -548,7 +673,8 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
+@@ -548,7 +687,8 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
      uint32_t h = a[0], iosb = a[1], in = a[2], cls = a[4];
      auto f = FileFromHandle(h);
      if (!f) return kInvalidHandle;
@@ -7786,7 +7828,7 @@ index e34ffbb..a608c11 100644
      std::error_code ec;
      switch (cls) {
          case 14:  // position
-@@ -557,7 +683,6 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
+@@ -557,7 +697,6 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
          case 19:  // allocation: only a size below the end of file cuts it
          case 20:  // end of file
              if (f->fp) {
@@ -7794,7 +7836,7 @@ index e34ffbb..a608c11 100644
                  std::fflush(f->fp);
                  uint64_t size = fs::file_size(f->host, ec);
                  if (cls == 20 || R64(in) < size) fs::resize_file(f->host, R64(in), ec);
-@@ -569,7 +694,9 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
+@@ -569,7 +708,9 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
          case 10: {  // rename: ReplaceIfExists, RootDirectory, FileName (ANSI_STRING inline)
              uint32_t root = R32(in + 4);
              std::string target = ReadAnsiString(in + 8);
@@ -7805,7 +7847,7 @@ index e34ffbb..a608c11 100644
              if (host.empty()) return kObjectPathNotFound;
              if (f->fp) std::fflush(f->fp);
              fs::rename(f->host, host, ec);
-@@ -658,8 +785,20 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
+@@ -658,8 +799,20 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
      if (len < need) return kBufferTooSmall;
      std::memset(HostPtr(out), 0, need);
      // times, sizes and attributes sit at the same place
@@ -7820,15 +7862,21 @@ index e34ffbb..a608c11 100644
 +                IoStatus(iosb, kObjectNameNotFound, 0);
 +                return kObjectNameNotFound;
 +            }
-+            FillNetworkInfo(out + 8, target.host);
++            FillNetworkInfo(out + 8, target.host, target.game_media);
 +        } else {
 +            FillNetworkInfo(out + 8, *f->disc_entries[i]);
 +        }
-+    } else FillNetworkInfo(out + 8, f->entries[i].path());
++    } else FillNetworkInfo(out + 8, f->entries[i].path(), f->game_media);
      // FILE_DIRECTORY_INFORMATION has EndOfFile before AllocationSize, the reverse of the network info
      W32(out + 0x38, R32(out + 8 + 0x30));
      uint64_t alloc = R64(out + 8 + 0x20), eof = R64(out + 8 + 0x28);
-@@ -686,7 +825,9 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
+@@ -681,12 +834,14 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
+         return kObjectNameNotFound;
+     }
+     if (t.disc) FillNetworkInfo(a[1], *t.entry);
+-    else FillNetworkInfo(a[1], t.host);
++    else FillNetworkInfo(a[1], t.host, t.game_media);
+     return kSuccess;
  }
  
  KERNEL_EXPORT(195, NtDeleteFile, 1) {
