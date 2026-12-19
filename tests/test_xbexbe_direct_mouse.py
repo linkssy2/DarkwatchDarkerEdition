@@ -19,6 +19,7 @@ FIXTURE = r'''
 #include <string>
 #include "core/input.cpp"
 #include "game_info.cpp"
+void DarkwatchHitMarkerDraw(){}
 void DarkwatchCorpseGrabInput(int,input::Pad&,uint32_t,int){}
 static darkwatch::ControlsSettings controls;
 darkwatch::ControlsSettings darkwatch::ControlsSnapshot(){return controls;}
@@ -159,6 +160,39 @@ static void Pitch(double degrees,unsigned top=0,double angle=10,double rate=3){
  CHECK(!std::memcmp(before,memory,sizeof(memory)));++cases;
 }
 int main(){
+ {
+  Reset();kernel::g_base=memory;
+  W(0x4AC9A0,0x140000);W(0x140044,1);W(state,0x4207A0);W(owner,0x41F878);
+  c.ecx=state;c.esp=0x8000;F(c.esp+4,.02f);g_mouse_pair={};
+  DarkwatchAbortJumpLook(c,memory);Frame(20,40);DarkwatchAbortJumpLook(c,memory);
+  CHECK(Near(RF(owner+0x148),-1)&&Near(RF(owner+0x144),2));
+  W(0x140044,2);Frame(20,40);DarkwatchAbortJumpLook(c,memory);CHECK(Near(RF(owner+0x148),-1));
+  W(0x140044,1);memory[0x14000C]=1;Frame(20,40);DarkwatchAbortJumpLook(c,memory);CHECK(Near(RF(owner+0x148),-1));
+  memory[0x14000C]=0;controls.jump_cancel_look=false;Frame(20,40);DarkwatchAbortJumpLook(c,memory);
+  CHECK(Near(RF(owner+0x148),-1));kernel::g_base=nullptr;
+ }
+ {
+  Reset();constexpr uint32_t rider=0x140000, vehicle=0x150000,wagon=0x160000,pedals=0x170000;
+  ZoomCamera(rider);W(zoom_personal,0x423B30);W(zoom_personal+0x74,rider);
+  W(zoom_personal+0x64,vehicle);W(zoom_personal+0xF0,0x700C);
+  W(vehicle+0x60,1);W(vehicle+0x64,vehicle+0x1000);W(vehicle+0x1004,wagon);
+  W(wagon,0x41DBE8);W(wagon+0xC,vehicle);W(wagon+0x3C,rider);W(wagon+0x3B0,zoom_personal);
+  W(wagon+0xC8,0x180000);W(0x18002C,0x181000);W(0x181014,pedals);
+  W(0x181030,0x182000);W(0x18203C,0x183000);W(pedals,0x44C640);memory[pedals+0x3C]=1;
+  c.esi=wagon;memory[wagon+0x1AC]=1;F(vehicle+0x38,1);F(wagon+0xA0,1);F(0x183048,-3);Frame(10,0);
+  CHECK(LocalCoyoteRider(memory,wagon));DarkwatchCoyoteHeading(c,memory);CHECK(Near(RF(wagon+0x3A4),1));
+  DarkwatchCoyotePedals(c,memory);CHECK(Near(RF(pedals+0x20),-1)&&!memory[pedals+0x25]&&!memory[pedals+0x3C]);
+  F(wagon+0xA0,-1);F(0x183048,4);DarkwatchCoyotePedals(c,memory);CHECK(Near(RF(pedals+0x20),1)&&!memory[pedals+0x25]);
+  F(0x183048,.5f);DarkwatchCoyotePedals(c,memory);CHECK(Near(RF(pedals+0x20),-1)&&memory[pedals+0x25]);
+  constexpr unsigned turret=0x190000;
+  W(turret,0x41DDC8);W(turret+12,vehicle);c.ebx=turret;c.esi=turret+0x180;
+  F(c.esi+0x20,30);DarkwatchCoyoteGunYaw(c,memory);
+  g_coyote_gun[0].us=SteadyUs()-50000;DarkwatchCoyoteGunYaw(c,memory);
+  CHECK(RF(c.esi+0x24)>0&&RF(c.esi+0x24)<30);
+  c.esi=wagon;input::g_device.controller=true;DarkwatchCoyotePedals(c,memory);
+  CHECK(memory[pedals+0x3C]==1);input::g_device.controller=false;
+  memory[0x3121]=1;F(pedals+0x20,0);DarkwatchCoyotePedals(c,memory);CHECK(RF(pedals+0x20)==0);
+ }
  // Native walking gate resolves each local player's own camera, controller and layout.
  {
   Reset();constexpr uint32_t game=0x140000,records=0x141000,actor=0x142000,actor2=0x143000;
@@ -171,6 +205,14 @@ int main(){
   W(player+0xF4,1066017100);W(player+0x20,0);ZoomCamera(actor);
   uint32_t found=0;bool right=true;CHECK(WalkTarget(memory,0,found,right)&&found==actor&&!right);
   CHECK(!WalkTarget(memory,1,found,right));
+  {
+   X86Context drop{};drop.ecx=state;drop.esp=0x8000;F(drop.esp+4,.02f);
+   W(state,0x4207A0);W(owner,0x41F878);W(owner+12,actor);
+   kernel::g_base=memory;g_mouse_pair={};input::g_device.controller=true;
+   DarkwatchAbortJumpLook(drop,memory);F(0x3030,.8f);Frame();input::g_device.controller=true;
+   DarkwatchAbortJumpLook(drop,memory);CHECK(RF(owner+0x148)<0);
+   input::g_device.controller=false;kernel::g_base=nullptr;W(state,route);F(0x3030,0);
+  }
   X86Context pad{};pad.esi=0x3000;pad.edi=0x302C;
   CHECK(!DarkwatchRawRightAim(pad,memory));
   controls.aim_deadzone[0]=0;

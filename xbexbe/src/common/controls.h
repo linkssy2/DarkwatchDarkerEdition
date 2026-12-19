@@ -6,6 +6,8 @@
 namespace darkwatch {
 struct ControlsSettings {
     input::PcBindings bindings;
+    input::PcBinding pound_keys{};
+    std::array<int, 4> pound_buttons{{-1,-1,-1,-1}};
     uint32_t mouse_millidegrees = 50;
     uint32_t zoom_sensitivity_percent = 100;
     std::array<bool, 4> sight_toggle{{true, true, true, true}};
@@ -13,9 +15,11 @@ struct ControlsSettings {
     std::array<int, 4> aim_deadzone{{-1, -1, -1, -1}};
     bool aim_assistance = true;
     bool aim_centering = true;
+    bool hit_marker = false; // Solo: brief X on the crosshair when the player's attack damages an enemy.
     bool carry_all_weapons = false;
     bool keep_starting_revolver = false;
     bool weapon_wheel = true;
+    bool jump_cancel_look = true; // Solo: mouse or stick look while a cancelled vampire jump drops.
     std::array<std::array<int, 2>, 4> weapon_buttons{{{{-1, -1}}, {{-1, -1}}, {{-1, -1}}, {{-1, -1}}}};
     std::array<bool, 4> walk_toggle{};
     std::array<int, 4> walk_buttons{{-1, -1, -1, -1}};

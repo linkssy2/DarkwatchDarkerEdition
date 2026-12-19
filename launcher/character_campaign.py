@@ -362,7 +362,19 @@ def _submit_reload(executor, actor):
     prepared.actor = copy.copy(actor)
     # Construction captured/validated all resources; bake uses only these values.
     prepared.actor.pack = None
-    return executor.submit(_bake_reload, prepared)
+    future = executor.submit(_bake_reload, prepared)
+    future.reload_input = prepared
+    return future
+
+
+def _resolve_reload(future):
+    try:
+        return character_workers.result(future)
+    except character_workers.ReconstructionError:
+        # Discard the broken handoff. Bake from the original parent-side inputs.
+        return _bake_reload(future.reload_input)
+    finally:
+        del future.reload_input
 
 
 def animations(read, angles, cancel=lambda: None, progress=lambda message: None):
@@ -408,23 +420,34 @@ def animations(read, angles, cancel=lambda: None, progress=lambda message: None)
             pack.changes.update(weapon_stage(pack, 'CROSSBOW', {'Reload Crossbow'},
                 'pov_crossbow_reload', lambda actor, data, group: _submit_reload(executor, actor),
                 aliases=p.GRIP_ACTORS if key is None else p.GRIP_ACTORS - {'Chaz'},
-                animation_key=key, resolve_future=character_workers.result))
+                animation_key=key, resolve_future=_resolve_reload))
             pack.changes.update(weapon_stage(pack, 'SNIPERRIFLE', {'Reload Sniper Rifle'},
                 'pov_sniper_reload', lambda actor, data, group: _submit_reload(executor, actor),
                 aliases=p.GRIP_ACTORS if key is None else p.GRIP_ACTORS - {'Chaz'},
-                animation_key=key, resolve_future=character_workers.result))
+                animation_key=key, resolve_future=_resolve_reload))
             for flag, weapon in (('RIFLE', 'Rifle'), ('SHOTGUN', 'Shotgun'), ('RAILRCKT', 'RocketLauncher')):
                 pack.changes.update(weapon_stage(pack, flag, {'Reload ' + weapon},
                     'pov_' + weapon.lower() + '_reload',
                     lambda actor, data, group: _submit_reload(executor, actor),
                     aliases=p.GRIP_ACTORS if key is None else p.GRIP_ACTORS - {'Chaz'},
-                    animation_key=key, resolve_future=character_workers.result))
+                    animation_key=key, resolve_future=_resolve_reload))
     # Solo presentations use separate tables; stabilize them after their pose edits.
     pack.changes.update(head_stage(pack, animation_key='NotMulti'))
     return pack.changes
 
 
-def build(staged, originals, payload, cancel=lambda: None, progress=lambda message: None):
+def _write_levels(target, compose, matches, cancel, progress):
+    compose(False)
+    if not matches(target):
+        cancel()
+        progress('Rebuilding campaign references without parallel workers...')
+        target.unlink()
+        compose(True)
+        if not matches(target):
+            raise ValueError(f'Character conversion verification failed: {target.name}')
+
+
+def build(staged, originals, payload, cancel=lambda: None, progress=lambda message: None, *, level_matches):
     """Write uncommitted campaign archives; the caller verifies final archive pins."""
     staged, originals, payload = Path(staged), Path(originals), Path(payload)
     with ExitStack() as stack:
@@ -477,14 +500,18 @@ def build(staged, originals, payload, cancel=lambda: None, progress=lambda messa
                     yield path, raw, 0
                 elif path not in old_entries or raw != old_read(path):
                     level_changes[path] = raw
-        for path, raw, _ in art.append_resource_jobs(jobs(), [(base_deps, choices)], cancel):
-            if path not in old_entries or raw != old_read(path):
-                level_changes[path] = raw
-        import sewers_ramp
-        level_changes[sewers_ramp.RESOURCE] = sewers_ramp.repair(
-            old_read(sewers_ramp.RESOURCE), old_read(sewers_ramp.COLLISION))
-        # Rebase on the disc to stay within the native archive's 32-bit offsets.
-        archive.compose_file(originals / 'LvlSingl.pck', level_changes, staged / 'LvlSingl.pck.campaign', cancel)
+        target = staged / 'LvlSingl.pck.campaign'
+        def compose(serial):
+            level_changes.clear()
+            for path, raw, _ in art.append_resource_jobs(jobs(), [(base_deps, choices)], cancel, serial=serial):
+                if path not in old_entries or raw != old_read(path):
+                    level_changes[path] = raw
+            import sewers_ramp
+            level_changes[sewers_ramp.RESOURCE] = sewers_ramp.repair(
+                old_read(sewers_ramp.RESOURCE), old_read(sewers_ramp.COLLISION))
+            # Rebase on the disc to stay within the native archive's 32-bit offsets.
+            archive.compose_file(originals / 'LvlSingl.pck', level_changes, target, cancel)
+        _write_levels(target, compose, level_matches, cancel, progress)
         progress('Preparing banshee chest motion...')
         archive.compose_file(staged / 'packfile.pck.campaign',
             character_banshee.resources(original_entries, original), staged / 'packfile.pck.banshee', cancel)

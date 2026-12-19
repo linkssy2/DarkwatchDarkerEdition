@@ -6,6 +6,7 @@
 #include "common/graphics_view.h"
 #include "common/controls.h"
 #include "common/weapon_input.h"
+#include "common/hit_marker.h"
 #include "common/weapon_wheel.h"
 #include "common/versus_menu.h"
 #include "common/camera_input.h"
@@ -30,7 +31,7 @@ void InitDirectMouse();
 void ApplyWalkInput(int port, input::Pad& pad);
 void ApplySightInput(int port, input::Pad& pad);
 void LoadFrontendAssets() { darkwatch::SyncAudioDevice(kernel::g_base); darkwatch::InitializeMenuCursor(); DarkwatchOnlineFinalize(); darkwatch::skin::Finalize(); darkwatch::preview::Finalize(); darkwatch::InitializeHdUi(); }
-void DrawUi(double fps) { if (!DarkwatchOnlineGuideOpen()) { DarkwatchGraphicsUi(fps); DarkwatchMenuUi(fps); DarkwatchVersusDraw(); DarkwatchWeaponWheelDraw(); DarkwatchOnlineMenuDraw(); } DarkwatchOnlineNotificationsDraw(); }
+void DrawUi(double fps) { if (!DarkwatchOnlineGuideOpen()) { DarkwatchGraphicsUi(fps); DarkwatchMenuUi(fps); DarkwatchVersusDraw(); DarkwatchWeaponWheelDraw(); DarkwatchHitMarkerDraw(); DarkwatchOnlineMenuDraw(); } DarkwatchOnlineNotificationsDraw(); }
 }
 
 const app::GameInfo app::kGame = {
@@ -792,6 +793,108 @@ void ObserveAim(const X86Context& ctx, uint8_t* base, unsigned axis) {
         std::chrono::steady_clock::now().time_since_epoch()).count());
     TraceAim(ctx, base, axis, now, foreground);
 }
+
+// Look After Jump Cancel. Native StateAbortJump (vtable 4207A0, update 9FD05)
+// has no look update: the view and aim freeze from a cancelled vampire jump
+// until the landing state. Its update entry receives the state in ECX and dt
+// as its only stack argument. With the option on, the local mouse keeps
+// looking, through the same units, signs, wrap and clamp as the jump look
+// updates. Solo play only: one player in the game (not split-screen, not online).
+bool SoloGame(const uint8_t* base) {
+    uint32_t game = 0, players = 0;
+    uint8_t network = 1; uint32_t mode = 1;
+    return AimRead(base, 0x4AC9A0, game) && game && AimField(base, game, 0x44, players) && players == 1 &&
+        AimField(base, game, 0xC, network) && !network && AimField(base, game, 0xEC, mode) && !mode;
+}
+
+const char* ReadAbortJumpTarget(const X86Context& ctx, const uint8_t* base, MouseTarget& t) {
+    t.state = ctx.ecx;
+    uint32_t map = 0, manager = 0, controller = 0, self = 0, reference = 0, owner_type = 0;
+    if (!AimField(base, t.state, 0, t.vtable) || t.vtable != 0x4207A0 ||
+        !AimField(base, t.state, 0x40, t.owner) || !AimField(base, t.owner, 0, owner_type) ||
+        owner_type != 0x41F878 || !AimField(base, t.owner, 0x30, map) || !AimRead(base, 0x4AC174, manager) ||
+        !AimField(base, manager, 0xD4, controller) || !AimField(base, controller, 8, self) ||
+        !AimField(base, controller, 0x10, reference)) return "route";
+    if (self != controller || uint64_t(controller) + 0xC != reference || reference != map) return "nonlocal";
+    t.local = true;
+    uint8_t enabled = 0, inhibited = 0, mode = 1;
+    uint32_t mode_object = 0;
+    if (!AimField(base, manager, 0x120, enabled) || !AimField(base, manager, 0x121, inhibited) ||
+        !enabled || inhibited) return "controller-disabled";
+    // Same replicated-input gate (211B78) the jump look update checks before its look calls.
+    if (!AimField(base, t.owner, 0x20, mode_object) || !AimField(base, mode_object, 0xC, mode) || mode)
+        return "original-caller-gate";
+    if (!AimRead(base, uint64_t(ctx.esp) + 4, t.dt) || !std::isfinite(t.dt) || t.dt <= 0 || t.dt > 0.25f)
+        return "dt";
+    if (!AimField(base, t.owner, 0x139, t.inversion) || !AimField(base, t.owner, 0x5C, t.lower) ||
+        !AimField(base, t.owner, 0x60, t.upper) || !std::isfinite(t.lower) ||
+        !std::isfinite(t.upper) || t.lower > t.upper) return "bounds";
+    return nullptr;
+}
+
+void ApplyAbortJumpLook(X86Context& ctx, uint8_t* base) {
+    const auto controls = darkwatch::ControlsSnapshot();
+    if (base != kernel::g_base || !controls.jump_cancel_look || !SoloGame(base)) return;
+    auto s = input::GetMouseSnapshot();
+    std::lock_guard lock(g_mouse_aim_lock);
+    MouseTarget t;
+    if (!s.active || DarkwatchWeaponWheelBlocksLook(s.generation)) { DiscardMouse(s, t); return; }
+    if (ReadAbortJumpTarget(ctx, base, t)) { if (t.local) DiscardMouse(s, t); return; }
+    g_turret_mouse_pair = {};
+    g_horse_mouse_pair = {};
+    auto& p = g_mouse_pair;
+    // Entering this state starts a fresh baseline, as every on-foot state change does.
+    const bool changed = p.owner != t.owner || p.state != t.state || p.sample.active_epoch != s.active_epoch;
+    const bool gap = s.published_us < p.sample.published_us || s.published_us - p.sample.published_us > 250000;
+    if (changed || gap) { DiscardMouse(s, t); return; }
+    float yaw = 0, pitch = 0;
+    if (!AimField(base, t.owner, 0x148, yaw) || !AimField(base, t.owner, 0x144, pitch) ||
+        !std::isfinite(yaw) || !std::isfinite(pitch)) return;
+    float yaw_rate = 0, pitch_rate = 0;
+    if (p.sample.generation != s.generation) {
+        p.sample = s;
+        p.dx = std::bit_cast<int64_t>(s.accumulated_x - p.consumed_x);
+        p.dy = std::bit_cast<int64_t>(s.accumulated_y - p.consumed_y);
+        p.consumed_x = s.accumulated_x; p.consumed_y = s.accumulated_y;
+        p.dt = t.dt; p.used = 3;
+        p.millidegrees = controls.mouse_millidegrees;
+        uint32_t actor = 0;
+        AimField(base, t.owner, 0xC, actor);
+        p.zoom_percent = ZoomSensitivity(base, actor, controls.zoom_sensitivity_percent);
+        // Same units, signs, wrap and clamp as the jump look updates (A2725/A28AE).
+        double yaw_degrees = MouseDegrees(p, t, 0), pitch_degrees = MouseDegrees(p, t, 1);
+        if (input::GetLastDevice().controller) {
+            uint32_t actor = 0, manager = 0; bool lefty = false;
+            float axes[2]{};
+            if (!WalkTarget(base, 0, actor, lefty) || !AimRead(base, 0x4AC174, manager) || !manager ||
+                !AimRead(base, uint64_t(manager) + (lefty ? 0x28 : 0x30), axes)) return;
+            const auto axis = [&](float v) {
+                const float dz = controls.aim_deadzone[0] < 0 ? .24f : controls.aim_deadzone[0] * .01f;
+                return std::copysign(std::clamp((std::abs(v) - dz) / (1.f - dz), 0.f, 1.f), v);
+            };
+            yaw_degrees = -axis(axes[0]) * 180.f * t.dt;
+            pitch_degrees = axis(axes[1]) * (t.inversion ? 120.f : -120.f) * t.dt;
+        }
+        double next_yaw = std::fmod(double(yaw) + yaw_degrees, 360.0);
+        if (next_yaw > 180.0) next_yaw -= 360.0;
+        if (next_yaw < -180.0) next_yaw += 360.0;
+        const double next_pitch = std::clamp(double(pitch) + pitch_degrees, double(t.lower), double(t.upper));
+        const double next_yaw_rate = yaw_degrees / double(t.dt), next_pitch_rate = pitch_degrees / double(t.dt);
+        if (!std::isfinite(next_yaw) || !std::isfinite(next_pitch) ||
+            std::abs(next_yaw_rate) > double(std::numeric_limits<float>::max()) ||
+            std::abs(next_pitch_rate) > double(std::numeric_limits<float>::max())) return;
+        yaw = float(next_yaw); pitch = float(next_pitch);
+        yaw_rate = float(next_yaw_rate); pitch_rate = float(next_pitch_rate);
+    }
+    // The controller update (9B937) turns these angles into the aim ray and body yaw.
+    // +1A0/+1A4 hold the look rates those updates store; no new motion is a zero rate.
+    std::array<float, 2> current_rates{};
+    if (!AimField(base, t.owner, 0x1A0, current_rates)) return;
+    const std::array<float, 2> rates{yaw_rate, pitch_rate};
+    std::memcpy(base + uint64_t(t.owner) + 0x148, &yaw, sizeof(yaw));
+    std::memcpy(base + uint64_t(t.owner) + 0x144, &pitch, sizeof(pitch));
+    std::memcpy(base + uint64_t(t.owner) + 0x1A0, rates.data(), sizeof(rates));
+}
 }  // namespace
 
 bool DarkwatchRawLeftAim(X86Context& ctx, uint8_t* base) { return RawAimSample(ctx, base, true); }
@@ -817,6 +920,7 @@ bool DarkwatchRawAimBinding(X86Context& ctx, uint8_t* base) {
 
 void DarkwatchObserveYaw(X86Context& ctx, uint8_t* base) { ObserveAim(ctx, base, 0); ApplyMouseAim(ctx, base, 0); }
 void DarkwatchObservePitch(X86Context& ctx, uint8_t* base) { ObserveAim(ctx, base, 1); ApplyMouseAim(ctx, base, 1); }
+void DarkwatchAbortJumpLook(X86Context& ctx, uint8_t* base) { ApplyAbortJumpLook(ctx, base); }
 void DarkwatchHorseMouseYaw(X86Context& ctx, uint8_t* base) { ApplyHorseMouse(ctx, base, 0); }
 void DarkwatchHorseMousePitch(X86Context& ctx, uint8_t* base) { ApplyHorseMouse(ctx, base, 1); }
 void DarkwatchHorseLean(X86Context& ctx, uint8_t* base) {
@@ -844,6 +948,209 @@ void DarkwatchHorseLean(X86Context& ctx, uint8_t* base) {
     }
 }
 void DarkwatchTurretMouse(X86Context& ctx, uint8_t* base) { ApplyTurretMouse(ctx, base); }
+
+// Coyote (SteamWagon) controls for keyboard and mouse: the movement keys drive
+// and steer, the mouse only aims the gun, like a horse. A controller keeps the
+// original controls in full.
+namespace {
+// The mouse snapshot is active whenever the game window has focus, controller or not.
+bool KeyboardMousePlay() { return input::GetMouseSnapshot().active && !input::GetLastDevice().controller; }
+int64_t SteadyUs() {
+    return int64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+// The Coyote part (41DBE8) whose rider (+3C) is the local port-0 player in its vehicle camera.
+bool LocalCoyoteRider(const uint8_t* base, uint32_t wagon) {
+    uint32_t type = 0, rider = 0, camera = 0, manager = 0, controller = 0, self = 0, reference = 0, map = 0;
+    uint8_t enabled = 0, inhibited = 0;
+    return AimField(base, wagon, 0, type) && type == 0x41DBE8 && AimField(base, wagon, 0x3C, rider) && rider &&
+           ActiveVehicleCamera(base, rider, camera) &&
+           AimRead(base, 0x4AC174, manager) && AimField(base, manager, 0xD4, controller) &&
+           AimField(base, controller, 8, self) && self == controller &&
+           AimField(base, controller, 0x10, reference) && uint64_t(controller) + 0xC == reference &&
+           AimField(base, camera, 0xF0, map) && map == reference &&
+           AimField(base, manager, 0x120, enabled) && enabled && AimField(base, manager, 0x121, inhibited) && !inhibited;
+}
+// The last Coyote part the local rider drove (set by the heading hook).
+uint32_t g_coyote_wagon = 0;
+// The gun (SteamWagonTurretComponent 41DDC8) is its own actor: the Coyote part
+// keeps it at +38C (event 1DF returns it; 7B2CA forwards events to it).
+bool LocalCoyoteTurret(const uint8_t* base, uint32_t turret) {
+    uint32_t type = 0, actor = 0, gun = 0, wagon = 0;
+    if (!AimField(base, turret, 0, type) || type != 0x41DDC8 || !AimField(base, turret, 0xC, actor)) return false;
+    if (AimComponent(base, actor, 0x41DBE8, wagon)) return LocalCoyoteRider(base, wagon);
+    wagon = g_coyote_wagon;
+    return wagon && AimField(base, wagon, 0x38C, gun) && gun == actor && LocalCoyoteRider(base, wagon);
+}
+
+// Coyote gun. Its update 7C499 turns the gun toward its aim point through two
+// spring followers (78BE6), yaw at +180 and pitch at +1AC, in degrees: +4 top
+// speed, +8 stiffness, +C damping, +10 limited, +14/+18 limits, +20 target,
+// +24 current, +28 speed. Raw mouse look moves the aim point far faster than a
+// stick, so the native spring swings for seconds behind the crosshair. For the
+// local keyboard and mouse rider, a critically damped spring settling in 0.4 s
+// replaces it after each native update: no overshoot, still a little swing.
+//
+// The gun's angles are relative to the Coyote, so its target also moves
+// whenever the Coyote turns or tips under it. A target change in an update
+// where the mouse did not move on that axis can only come from the Coyote, so
+// the gun takes it at once and keeps its aim in the world; only changes made
+// while the mouse moves are left for the spring to swing after. Otherwise
+// steering and bumps throw the gun off the crosshair.
+struct CoyoteGun {
+    uint32_t turret = 0; int64_t us = 0; float angle = 0, speed = 0;
+    bool tracked = false; float target = 0; uint64_t mouse = 0;
+};
+std::array<CoyoteGun, 2> g_coyote_gun;
+void CoyoteFollower(X86Context& ctx, uint8_t* base, unsigned axis) {
+    const uint32_t turret = ctx.ebx, follower = ctx.esi;
+    auto& g = g_coyote_gun[axis];
+    if (follower != turret + (axis ? 0x1ACu : 0x180u)) return;
+    if (!KeyboardMousePlay() || !LocalCoyoteTurret(base, turret)) { g = {}; return; }
+    std::array<float, 11> f{};
+    uint8_t limited = 0;
+    if (!AimRead(base, follower, f) || !AimField(base, follower, 0x10, limited)) return;
+    for (float v : f) if (!std::isfinite(v)) return;
+    const float target = f[8], lo = std::min(f[5], f[6]), hi = std::max(f[5], f[6]);
+    const float aim = limited ? std::clamp(target, lo, hi) : target;
+    const auto mouse = input::GetMouseSnapshot();
+    const uint64_t mouse_total = axis ? mouse.accumulated_y : mouse.accumulated_x;
+    float turned = 0;
+    if (g.tracked && g.turret == turret && mouse_total == g.mouse) {
+        const float moved = limited ? target - g.target : std::remainder(target - g.target, 360.f);
+        if (std::abs(moved) < 45.f) turned = moved;
+    }
+    g.tracked = true; g.target = target; g.mouse = mouse_total;
+    constexpr float settle = .4f;  // seconds
+    const int64_t clock = SteadyUs();
+    if (g.turret != turret || !g.us || clock - g.us > 250000 || clock < g.us) {
+        g.turret = turret; g.angle = f[9]; g.speed = 0;
+    } else {
+        g.angle += turned;
+        const float dt = float(clock - g.us) * 1e-6f;
+        const float w = 4.6f / settle;
+        float error = aim - g.angle;
+        if (!limited) error = std::remainder(error, 360.f);
+        // Exact step of x'' = w^2 e - 2 w x' over dt (stable for any frame time).
+        const float e0 = -error, decay = std::exp(-w * dt);
+        const float e1 = (e0 + (g.speed + w * e0) * dt) * decay;
+        g.speed = (g.speed - (g.speed + w * e0) * w * dt) * decay;
+        g.angle = aim + e1;
+        if (limited) {
+            if (g.angle < lo) { g.angle = lo; g.speed = std::max(g.speed, 0.f); }
+            if (g.angle > hi) { g.angle = hi; g.speed = std::min(g.speed, 0.f); }
+        } else g.angle = std::remainder(g.angle, 360.f);
+    }
+    g.us = clock;
+    std::memcpy(base + follower + 0x24, &g.angle, 4);
+    std::memcpy(base + follower + 0x28, &g.speed, 4);
+}
+
+// The Coyote's velocity along its own heading (m/s, negative going backwards):
+// Havok vehicle wrapper +C8, instance +2C, chassis +30, motion +3C, linear velocity +40 (2A60E2).
+bool CoyoteForwardSpeed(const uint8_t* base, uint32_t wagon, const float* forward, float& speed) {
+    uint32_t wrapper = 0, instance = 0, chassis = 0, motion = 0;
+    std::array<float, 3> v{};
+    if (!AimField(base, wagon, 0xC8, wrapper) || !AimField(base, wrapper, 0x2C, instance) ||
+        !AimField(base, instance, 0x30, chassis) || !AimField(base, chassis, 0x3C, motion) ||
+        !AimRead(base, uint64_t(motion) + 0x40, v)) return false;
+    const float length = std::sqrt(forward[0] * forward[0] + forward[2] * forward[2]);
+    if (length < 1e-3f) return false;
+    speed = (v[0] * forward[0] + v[2] * forward[2]) / length;
+    return std::isfinite(speed);
+}
+bool CoyoteForward(const uint8_t* base, uint32_t wagon, float* forward) {
+    uint32_t actor = 0;
+    return AimField(base, wagon, 0xC, actor) && AimField(base, actor, 0x30, forward[0]) &&
+           AimField(base, actor, 0x34, forward[1]) && AimField(base, actor, 0x38, forward[2]) &&
+           std::isfinite(forward[0]) && std::isfinite(forward[2]) && std::abs(forward[0]) + std::abs(forward[2]) >= 1e-3f;
+}
+
+// Coyote steering. The Coyote steers itself (7979A, while +1AC is set) toward a
+// flat target heading at +39C. Its vehicle camera sends that heading each
+// update (BE2B9: event 208 with the camera matrix; 7A28A keeps row 3), so the
+// mouse steers the Coyote. For the local keyboard and mouse rider the target is
+// the Coyote's own heading turned by up to 45 degrees while A or D is held
+// (eased in over about 0.3 s, back quicker), so only the keys steer and the
+// mouse only looks and aims. A right turn lowers the heading angle atan2(x, z).
+// Reversing (S held, or rolling backwards) swaps the turn, as backing a car
+// with the wheel turned swings its nose the other way.
+struct CoyoteHeading { int64_t us = 0; float offset = 0; };
+CoyoteHeading g_coyote_heading;
+
+// Coyote pedals. Havok's analog driver input (instance +14, 44C640) decides
+// reversing itself when auto reverse (+3C) is on (2A60C0): it only switches
+// below 1.39 m/s, and while reversing W brakes. Rolling back down a slope
+// faster than that, W only brakes until the Coyote has nearly stopped. For the
+// local keyboard and mouse rider the pedals decide instead: W always drives
+// forward, S brakes while moving forward and drives backwards once slower than
+// 1 m/s; auto reverse is off and the reverse button (+25) and pedal (+20:
+// negative accelerates, positive brakes) are set after 227C3A. The game's own
+// auto reverse comes back for a controller.
+struct CoyotePedals { uint32_t input = 0; uint8_t auto_reverse = 1; bool reversing = false; };
+CoyotePedals g_coyote_pedals;
+}
+
+void DarkwatchCoyoteGunYaw(X86Context& ctx, uint8_t* base) { CoyoteFollower(ctx, base, 0); }
+void DarkwatchCoyoteGunPitch(X86Context& ctx, uint8_t* base) { CoyoteFollower(ctx, base, 1); }
+
+void DarkwatchCoyoteHeading(X86Context& ctx, uint8_t* base) {
+    // 7AD97, the Coyote part's update (ESI), just before 7979A steers toward +39C.
+    const uint32_t wagon = ctx.esi;
+    uint8_t auto_steer = 0;
+    if (!LocalCoyoteRider(base, wagon)) return;
+    g_coyote_wagon = wagon;
+    if (!AimField(base, wagon, 0x1AC, auto_steer) || !auto_steer) return;
+    auto& h = g_coyote_heading;
+    const int64_t now = SteadyUs();
+    const float dt = h.us && now > h.us ? std::min(float(now - h.us) * 1e-6f, .1f) : 0.f;
+    h.us = now;
+    float forward[3];
+    if (!KeyboardMousePlay()) { h.offset = 0; return; }
+    if (!CoyoteForward(base, wagon, forward)) return;
+    const int keys = int(input::PcActionDown(input::PcAction::MoveRight)) - int(input::PcActionDown(input::PcAction::MoveLeft));
+    constexpr float full = .785398f;  // 45 degrees
+    const float target = float(keys) * full;
+    const float rate = (target == 0 || target * h.offset < 0) ? full * 6.f : full * 3.f;
+    h.offset += std::clamp(target - h.offset, -rate * dt, rate * dt);
+    float along = 0;
+    const bool rolling_back = CoyoteForwardSpeed(base, wagon, forward, along) && along < -.5f;
+    const bool backwards = input::PcActionDown(input::PcAction::MoveBackward) || rolling_back;
+    const float angle = std::atan2(forward[0], forward[2]) - (backwards ? -h.offset : h.offset);
+    const float heading[3] = {std::sin(angle), 0.f, std::cos(angle)};
+    std::memcpy(base + wagon + 0x39C, heading, sizeof(heading));
+}
+
+void DarkwatchCoyotePedals(X86Context& ctx, uint8_t* base) {
+    // 75FD8: ESI = vehicle part, right after 227C3A set the driver input.
+    const uint32_t wagon = ctx.esi;
+    uint32_t wrapper = 0, instance = 0, input = 0, type = 0;
+    if (!LocalCoyoteRider(base, wagon) ||
+        !AimField(base, wagon, 0xC8, wrapper) || !AimField(base, wrapper, 0x2C, instance) ||
+        !AimField(base, instance, 0x14, input) || !AimField(base, input, 0, type) || type != 0x44C640) return;
+    auto& p = g_coyote_pedals;
+    if (p.input != input) {
+        p = {input, 1, false};
+        AimField(base, input, 0x3C, p.auto_reverse);
+    }
+    if (!KeyboardMousePlay()) {
+        std::memcpy(base + input + 0x3C, &p.auto_reverse, 1);
+        return;
+    }
+    float thrust = 0, forward[3]{}, along = 0;
+    if (!AimField(base, wagon, 0xA0, thrust) || !std::isfinite(thrust) || !CoyoteForward(base, wagon, forward) ||
+        !CoyoteForwardSpeed(base, wagon, forward, along)) return;
+    float pedal = 0;
+    if (thrust > .05f) { p.reversing = false; pedal = -thrust; }
+    else if (thrust < -.05f) {
+        p.reversing = along < 1.f;
+        pedal = p.reversing ? thrust : -thrust;
+    } else p.reversing = along < -.5f;
+    const uint8_t off = 0, reverse = p.reversing ? 1 : 0;
+    std::memcpy(base + input + 0x3C, &off, 1);
+    std::memcpy(base + input + 0x25, &reverse, 1);
+    std::memcpy(base + input + 0x20, &pedal, 4);
+}
 bool DarkwatchMousePitchActive(X86Context& ctx, uint8_t* base) {
     // Pending mouse Y must still mark its pair before the original manual branch.
     const auto controls = darkwatch::ControlsSnapshot();

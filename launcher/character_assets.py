@@ -364,8 +364,8 @@ def _start_resource_worker(profiles, stopped):
     _resource_worker_inputs = profiles, stopped
 
 
-def _resource_batch(jobs):
-    profiles, stopped = _resource_worker_inputs
+def _resource_batch(jobs, inputs=None):
+    profiles, stopped = inputs if inputs is not None else _resource_worker_inputs
     results = []
     for path, raw, profile in jobs:
         if stopped.is_set():
@@ -382,7 +382,7 @@ def _resource_batch(jobs):
     return results
 
 
-def append_resource_jobs(jobs, profiles, cancel):
+def append_resource_jobs(jobs, profiles, cancel, *, serial=False):
     """Bounded, ordered resource transforms; profiles contain base and selected deps."""
     from collections import deque
     from concurrent.futures import wait
@@ -391,6 +391,13 @@ def append_resource_jobs(jobs, profiles, cancel):
     import os
     import character_workers
 
+    if serial:
+        from threading import Event
+        inputs = (profiles, Event())
+        for job in jobs:
+            cancel()
+            yield from _resource_batch([job], inputs)
+        return
     context = multiprocessing.get_context('spawn')
     stopped = context.Event()
     workers = min(8, max(1, (os.cpu_count() or 1) // 2))

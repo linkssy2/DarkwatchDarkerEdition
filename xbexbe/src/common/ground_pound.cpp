@@ -10,7 +10,15 @@ X86_EXTERN_FUNC(sub_000B9204);
 
 namespace {
 struct CrouchEdge { uint32_t controller = 0; uint64_t epoch = 0, pressed = 0; bool held = false; };
-std::array<CrouchEdge, 2> crouch_edges;
+std::array<CrouchEdge, 2> crouch_edges, pound_edges;
+
+bool BoundPound(unsigned port) {
+    const auto settings = darkwatch::ControlsSnapshot();
+    if (!port) for (auto key : settings.pound_keys.keys)
+        if (key && input::PcKeyDown(key)) return true;
+    const int button = settings.pound_buttons[port];
+    return button >= 0 && (input::Poll(int(port), false).physical_buttons & (1u << button));
+}
 bool Span(const uint8_t* base, uint64_t at, uint64_t size) {
     if (!base || !at || !size || at + size > (uint64_t(1) << 32)) return false;
     for (auto page = at & ~(uint64_t(mem::kPage) - 1); page < at + size; page += mem::kPage)
@@ -79,7 +87,18 @@ void DarkwatchGroundPoundInput(X86Context& ctx, uint8_t* base) {
     const bool down = CrouchDown(base, ctx.esi + 0xC, crouch, port);
     if (port >= 2) {
         for (auto& edge : crouch_edges) if (edge.controller == ctx.esi) edge = {};
+        for (auto& edge : pound_edges) if (edge.controller == ctx.esi) edge = {};
         return;
+    }
+    auto& custom = pound_edges[port];
+    const bool held = BoundPound(port);
+    if (!frame.active || !frame.published_us) custom = {};
+    else {
+        if (custom.controller != ctx.esi || custom.epoch != frame.active_epoch)
+            custom = {ctx.esi, frame.active_epoch, 0, held};
+        if (held && !custom.held) custom.pressed = frame.generation;
+        if (!held) custom.pressed = 0;
+        custom.held = held;
     }
     auto& edge = crouch_edges[port];
     if (!frame.active || !frame.published_us) { edge = {}; return; }
@@ -110,10 +129,14 @@ void DarkwatchGroundPound(X86Context& ctx, uint8_t* base) {
         !Read(base, 0x4ACB68, crouch) || !crouch) return;
     unsigned port = 2;
     const auto frame = input::GetMouseSnapshot();
-    if (!CrouchDown(base, map, crouch, port) || port >= 2 || !frame.active || !frame.published_us) return;
+    const bool crouched = CrouchDown(base, map, crouch, port);
+    if (port >= 2 || !frame.active || !frame.published_us) return;
+    const auto& custom = pound_edges[port];
+    const bool bound = custom.controller == map - 0xC && custom.epoch == frame.active_epoch &&
+        custom.pressed && custom.pressed == frame.generation;
     const auto& edge = crouch_edges[port];
-    if (edge.controller != map - 0xC || edge.epoch != frame.active_epoch ||
-        !edge.pressed || edge.pressed != frame.generation) return;
+    if (!bound && (!crouched || edge.controller != map - 0xC || edge.epoch != frame.active_epoch ||
+        !edge.pressed || edge.pressed != frame.generation)) return;
     uint32_t buckets = 0, count = 0, rows = 0; uint16_t size = 0;
     if (!Read(base, uint64_t(map) + 8, buckets) ||
         !Read(base, uint64_t(map) + 0xC, count) || !count || count > 4096) return;
@@ -143,7 +166,7 @@ void DarkwatchGroundPound(X86Context& ctx, uint8_t* base) {
     call.ecx = map; call.esp = ctx.esp - 32;
     const uint32_t args[]{0x21210E, crouch};
     std::memcpy(base + call.esp, args, sizeof(args));
-    if (unlocked) sub_0007CB4F(call, base);
+    if (unlocked && !bound) sub_0007CB4F(call, base);
     std::memcpy(base + scratch, saved.data(), saved.size());
-    if (unlocked && (call.eax & 0xFF)) ctx.eax = (ctx.eax & 0xFFFFFF00u) | 1u;
+    if (unlocked && (bound || (call.eax & 0xFF))) ctx.eax = (ctx.eax & 0xFFFFFF00u) | 1u;
 }

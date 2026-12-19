@@ -17,6 +17,18 @@ import third_person_animation as animation
 
 
 class DeferredPreparationTests(unittest.TestCase):
+    def test_reload_reconstruction_falls_back_only_for_decode_errors(self):
+        for error in (campaign.character_workers.ReconstructionError('decode'), ValueError('bad digest')):
+            future = Future()
+            future.reload_input = SimpleNamespace(bake=lambda: b'parent')
+            future.set_exception(error)
+            if isinstance(error, campaign.character_workers.ReconstructionError):
+                self.assertEqual(campaign._resolve_reload(future), b'parent')
+            else:
+                with self.assertRaisesRegex(ValueError, 'bad digest'):
+                    campaign._resolve_reload(future)
+            self.assertFalse(hasattr(future, 'reload_input'))
+
     def test_sniper_fixed_reference_is_available_to_each_sample(self):
         actor = SimpleNamespace(binding={'actor': 'Chaz'}, stance='STAND',
                                 bind={}, ready={}, ready_world={}, parents={})

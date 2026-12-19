@@ -161,8 +161,12 @@ int main(){
   CHECK((ControlsSnapshot().aim_deadzone==std::array<int,4>{-1,-1,10,50}));
   for(int invalid:{-2,51}){auto bad=walk;bad.aim_deadzone[2]=invalid;CHECK(!ControlsApply(bad));}
   walk.aim_deadzone={0,-1,13,50};
+  walk.pound_buttons={8,9,-1,-1};walk.pound_keys.keys[0]=32;
+  walk.jump_cancel_look=false;walk.hit_marker=true;
   CHECK(ControlsApply(walk)&&app::Save());CHECK(GetKeepStartingRevolver());
   CHECK(ControlsApply(defaults));app::Load();auto loaded=ControlsSnapshot();
+  CHECK(loaded.pound_buttons==walk.pound_buttons&&loaded.pound_keys.keys[0]==32);
+  CHECK(!loaded.jump_cancel_look&&loaded.hit_marker);
   CHECK(loaded.walk_toggle==walk.walk_toggle&&loaded.walk_buttons==walk.walk_buttons&&loaded.keep_starting_revolver);
   CHECK(!loaded.weapon_wheel);
   CHECK(loaded.aim_deadzone==walk.aim_deadzone);

@@ -1,4 +1,4 @@
-# Darkwatch: Darker Edition 0.8.5 — Experimental Linux / Proton
+# Darkwatch: Darker Edition 0.8.6 — Experimental Linux / Proton
 
 **Online play is early / experimental and still has known issues.** Player Two
 enemy hits can fail; enemy, ragdoll, event and cutscene synchronization remain
@@ -470,3 +470,7 @@ After successful setup/update, older version folders are removed. Unique old sav
 settings and other user files are preserved in `GameData/preserved-user-data`.
 Failed or cancelled setup keeps the old working installation. A folder containing the
 active ISO is retained; keep original disc images outside `GameData/versions`.
+
+## 0.8.6 community credits
+
+Thanks to @Alcostrider for #71-76 and five patches, and @shadowcla02 for the FOV display suggestion (#77).

@@ -319,6 +319,14 @@ void DarkwatchResetWeaponChoices() {
     limited_pairs = {};
 }
 
+uint32_t DarkwatchMouseWeapon(const uint8_t* base, uint32_t shooter) {
+    Player player;
+    uint32_t actor = 0, component = 0;
+    if (ResolveInput(base, 0, player) < 0 || player.actor != shooter ||
+        !Read(base, uint64_t(player.primary) + 12, actor) || !Weapon(base, actor, player, component)) return 0;
+    return actor;
+}
+
 int DarkwatchWeaponCycleAction(unsigned port) {
     const auto* base = kernel::g_base; Player player; uint32_t actor = 0, item = 0, busy = 0;
     if (ResolveInput(base, port, player) < 0 || !Read(base, uint64_t(player.inventory) + 0x6C, busy) || busy ||

@@ -831,6 +831,10 @@ void DarkwatchPromptFontDestroy(X86Context& ctx,uint8_t* base) {
     for(auto& f:g_fonts)if(f.address==font)f={};
     // The original destructor frees its expanded list; borrowed atlas ownership stays with this module.
 }
+// The first "Coyote Controls" help card (m08), text 2F1FFBDA: "^move controls
+// speed. ^look^ controls direction." On keyboard and mouse the movement keys
+// drive and steer the Coyote and the mouse only aims its gun.
+constexpr uint32_t kCoyoteControlsText=0x2F1FFBDA;
 void DarkwatchPromptLocalization(X86Context& ctx,uint8_t* base) {
     if(g_in_call||base!=kernel::g_base)return;
     uint32_t key=0,identity=0,output=0;
@@ -846,6 +850,8 @@ void DarkwatchPromptLocalization(X86Context& ctx,uint8_t* base) {
         SetReference(ctx,base,output,darkwatch::language::Guest(identity==start?
             (controller?"Press ^pcStart":"Press any key to start"):
             (controller?"Press ^pcStart to Continue":"Press any key to continue")));
+    } else if(identity==kCoyoteControlsText&&!input::GetLastDevice().controller) {
+        SetReference(ctx,base,output,darkwatch::language::Guest("^move drives, steers and reverses. The mouse aims the turret."));
     } else if(darkwatch::language::Translated()) {
         std::string original;
         if(!Reference(base,output,original,16385))return;

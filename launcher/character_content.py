@@ -57,15 +57,19 @@ def checked(raw, pin, label):
     return raw
 
 
-def checked_file(path, pin, cancel):
+def matches_file(path, pin, cancel):
     if path.stat().st_size != pin['size']:
-        raise ValueError(f'Character conversion verification failed: {path.name}')
+        return False
     digest = hashlib.sha256()
     with path.open('rb') as stream:
         while block := stream.read(8 * 1024 * 1024):
             cancel()
             digest.update(block)
-    if digest.hexdigest() != pin['sha256']:
+    return digest.hexdigest() == pin['sha256']
+
+
+def checked_file(path, pin, cancel):
+    if not matches_file(path, pin, cancel):
         raise ValueError(f'Character conversion verification failed: {path.name}')
 
 
@@ -299,7 +303,8 @@ def prepare(assets, payload, cancel=lambda: None, progress=lambda message: None,
     def finalize(staged):
         import character_campaign
         import character_versus
-        outputs = character_campaign.build(staged, assets, payload, cancel, progress)
+        outputs = character_campaign.build(staged, assets, payload, cancel, progress,
+            level_matches=lambda path: matches_file(path, final_metadata['installed']['LvlSingl.pck'], cancel))
         checked_file(assets / 'LvlMulti.pck', metadata['originals']['LvlMulti.pck'], cancel)
         progress('Preparing versus characters and voices...')
         outputs.update(character_versus.build(outputs['packfile.pck'], staged / 'audio.pck', assets / 'LvlMulti.pck', cancel))

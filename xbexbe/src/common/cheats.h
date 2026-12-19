@@ -1,6 +1,7 @@
 #pragma once
 #include "kernel/memory.h"
 #include <atomic>
+#include <initializer_list>
 #include <cstdint>
 #include <cstring>
 
@@ -19,6 +20,23 @@ inline uint32_t Word(const uint8_t* base, uint64_t at) {
     uint32_t value = 0;
     if (Span(base, at, 4)) std::memcpy(&value, base + at, 4);
     return value;
+}
+inline bool Enemy(const uint8_t* base, uint32_t target) {
+    if (!Span(base, target, 0x9C)) return false;
+    // Limit to combatants. Cinematic actors, civilians and objective props must
+    // not die from a stray hit. Keep the native death and scoring paths.
+    const auto name = Word(base, target + 0x50);
+    if (!name) return false;
+    for (const char* enemy : {"Bandito","Banshee","BossCassidy","BossTala","BowBrave","CoffinReaper",
+        "DarkRyder","Gunslinger","Kegger","Oozer","Reaper","Rifleman","ScourgeV1","ScourgeV2",
+        "ScourgeV3","SuperBanshee","SuperReaper","SuperViper","TomahawkBrave","Turretslinger",
+        "UndeadAgent","UndeadRyder","VampTala","Viper"}) {
+        const auto size = unsigned(std::strlen(enemy)) + 1;
+        if (Span(base, uint64_t(name) + 2, size) && !std::memcmp(base + name + 2, enemy, size)) {
+            return true;
+        }
+    }
+    return false;
 }
 struct Party {
     uint32_t actors[2]{};

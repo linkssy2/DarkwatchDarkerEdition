@@ -101,20 +101,7 @@ void DarkwatchLethalHit(X86Context& ctx, uint8_t* base) {
     if (!party.Has(Word(base, ctx.edi + 8)) || party.Has(target) || !Span(base, target, 0x9C)) return;
     const float hp = Number(base, ctx.esi + 0x9C), hit = Number(base, ctx.ebp + 8);
     if (!(hit > 0 && hp > hit && std::isfinite(hp))) return;
-    // Limit to combatants. Cinematic actors, civilians and objective props must
-    // not die from a stray hit. Keep the native death and scoring paths.
-    const auto name = Word(base, target + 0x50);
-    if (!name) return;
-    for (const char* enemy : {"Bandito","Banshee","BossCassidy","BossTala","BowBrave","CoffinReaper",
-        "DarkRyder","Gunslinger","Kegger","Oozer","Reaper","Rifleman","ScourgeV1","ScourgeV2",
-        "ScourgeV3","SuperBanshee","SuperReaper","SuperViper","TomahawkBrave","Turretslinger",
-        "UndeadAgent","UndeadRyder","VampTala","Viper"}) {
-        const auto size = unsigned(std::strlen(enemy)) + 1;
-        if (Span(base, uint64_t(name) + 2, size) && !std::memcmp(base + name + 2, enemy, size)) {
-            Store(base, ctx.ebp + 8, hp);
-            return;
-        }
-    }
+    if (Enemy(base, target)) Store(base, ctx.ebp + 8, hp);
 }
 
 void DarkwatchSuperJump(X86Context& ctx, uint8_t* base) {

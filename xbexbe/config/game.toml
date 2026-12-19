@@ -364,6 +364,13 @@ at = 0x000A2A50
 call = "DarkwatchObservePitch"
 after = true
 
+# Look After Jump Cancel (solo play): StateAbortJump's update (vtable 4207A0)
+# has no native look call; a cancelled vampire jump otherwise freezes the view
+# until landing.
+[[hook]]
+at = 0x0009FD05
+call = "DarkwatchAbortJumpLook"
+
 # Native per-stick normalization, then the per-binding threshold in the action map.
 [[hook]]
 at = 0x001DE1B7
@@ -407,6 +414,25 @@ call = "DarkwatchHorseLean"
 at = 0x0008E9CA
 call = "DarkwatchTurretMouse"
 
+# Coyote, keyboard and mouse: after each gun spring follower update in 7C499
+# (yaw +180, pitch +1AC); the Coyote's update before 7979A steers toward its
+# target heading (+39C); after 227C3A hands the driver input to Havok (75FD3).
+[[hook]]
+at = 0x0007C65E
+call = "DarkwatchCoyoteGunYaw"
+
+[[hook]]
+at = 0x0007C69D
+call = "DarkwatchCoyoteGunPitch"
+
+[[hook]]
+at = 0x0007AD97
+call = "DarkwatchCoyoteHeading"
+
+[[hook]]
+at = 0x00075FD8
+call = "DarkwatchCoyotePedals"
+
 # Local player options skip only authored target slowdown/attraction; manual rates and clamps remain original.
 [[hook]]
 at = 0x000A27AD
@@ -443,6 +469,13 @@ call = "DarkwatchUpdateCameraView"
 [[hook]]
 at = 0x0001DD2F
 call = "DarkwatchThirdPersonShotAim"
+
+# Precise Hits (keyboard and mouse): after the eye ray result (+BC, hit actor
+# +E0) and before 1E0AD credits the controller's assisted actor (+8C) over the
+# actor the ray hit.
+[[hook]]
+at = 0x0001DE77
+call = "DarkwatchPreciseShotTarget"
 
 # Dedicated cinematic component, after its original factory stores global ownership.
 [[hook]]
@@ -1031,6 +1064,11 @@ on_true = 0x000E9F02
 at = 0x001DDF29
 call = "DarkwatchGroundPoundInput"
 
+# HP subtraction after the immunity branch, immediately after the lethal-hit hook.
+[[hook]]
+at = 0x000ACAFC
+call = "DarkwatchDamageEvent"
+
 # Personal-camera walking bob, after native amplitude smoothing and before synthesis.
 [[hook]]
 at = 0x000BCD74
@@ -1072,3 +1110,8 @@ on_true = 0x000E8E8C
 at = 0x000E87FE
 call = "DarkwatchOnlineMatchCommit"
 on_true = 0x000E8877
+
+# After native colour selection, trace the active local weapon.
+[[hook]]
+at = 0x000D7865
+call = "DarkwatchHonestCrosshair"

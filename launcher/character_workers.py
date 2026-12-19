@@ -12,6 +12,10 @@ import tempfile
 import uuid
 
 
+class ReconstructionError(ValueError):
+    """A verified worker envelope could not be decoded."""
+
+
 class _RawPickler(pickle.Pickler):
     def __init__(self, stream, raw):
         super().__init__(stream, protocol=pickle.HIGHEST_PROTOCOL)
@@ -85,7 +89,10 @@ def _read(reference, *, keep=False):
     raw_path = Path(path).with_suffix('.raw')
     with raw_path.open('rb') as raw, io.BytesIO(data) as metadata:
         decoder = _RawUnpickler(metadata, raw)
-        value = decoder.load()
+        try:
+            value = decoder.load()
+        except (AttributeError, pickle.UnpicklingError, EOFError) as exc:
+            raise ReconstructionError('Preparation worker reconstruction failed') from exc
         decoder.verify()
     if not keep:
         Path(path).unlink()

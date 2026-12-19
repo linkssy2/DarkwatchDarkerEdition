@@ -158,10 +158,11 @@ struct ControlRequest {
 ControlRequest g_control_request;
 uint32_t g_return_controls_options = 0, g_return_controls_page = 0, g_capture_key = 0;
 int g_capture_action = -1, g_capture_slot = 0, g_conflict_action = -1;
+constexpr unsigned kPound = unsigned(input::PcAction::Count);
 constexpr const char* kActions[] = {"D-PAD UP", "D-PAD DOWN", "D-PAD LEFT", "D-PAD RIGHT",
     "START", "BACK", "LEFT STICK CLICK", "RIGHT STICK CLICK", "A BUTTON", "B BUTTON",
     "X BUTTON", "Y BUTTON", "BLACK BUTTON", "WHITE BUTTON", "LEFT TRIGGER", "RIGHT TRIGGER",
-    "MOVE FORWARD", "MOVE BACKWARD", "MOVE LEFT", "MOVE RIGHT", "NEXT WEAPON", "PREVIOUS WEAPON", "WALK", "SWAP SHOULDER", "CYCLE CAMERA"};
+    "MOVE FORWARD", "MOVE BACKWARD", "MOVE LEFT", "MOVE RIGHT", "NEXT WEAPON", "PREVIOUS WEAPON", "WALK", "SWAP SHOULDER", "CYCLE CAMERA", "GROUND POUND"};
 constexpr const char* kDescriptions[] = {"Navigate up with the original D-pad.", "Navigate down with the original D-pad.",
     "Navigate left with the original D-pad.", "Navigate right with the original D-pad.",
     "Open the original pause menu.", "Send the original Xbox Back action.",
@@ -173,7 +174,7 @@ constexpr const char* kDescriptions[] = {"Navigate up with the original D-pad.",
     "Move forward with the left stick.", "Move backward with the left stick.",
     "Strafe left with the left stick.", "Strafe right with the left stick.",
     "Equip the next carried weapon.", "Equip the previous carried weapon.",
-    "Hold or toggle slower movement using Walk Mode.", "Switch camera shoulder.", "Cycle first person, third person and centered camera."};
+    "Hold or toggle slower movement using Walk Mode.", "Switch camera shoulder.", "Cycle first person, third person and centered camera.", "Press again in the air. Can share a button."};
 bool WeaponCycleAction(unsigned action) {
     return action == unsigned(input::PcAction::NextWeapon) || action == unsigned(input::PcAction::PreviousWeapon);
 }
@@ -268,6 +269,7 @@ void Close() {
 bool PlayerTwoControls() { return g_original_draft.paused && g_original_draft.input_port != 0; }
 int ControlsPort() { return g_original_draft.paused ? int(g_original_draft.input_port) : 0; }
 int& ExtraPadButton(unsigned action) {
+    if (action == kPound) return g_controls_draft.pound_buttons[ControlsPort()];
     if (action == unsigned(input::PcAction::CycleCamera)) return g_controls_draft.camera_buttons[ControlsPort()];
     if (action == unsigned(input::PcAction::SwapShoulder)) return g_controls_draft.shoulder_buttons[ControlsPort()];
     return action == unsigned(input::PcAction::Walk) ? g_controls_draft.walk_buttons[ControlsPort()]
@@ -287,6 +289,7 @@ void ApplyControls() {
         pending.walk_buttons[port] = source.walk_buttons[port];
         pending.shoulder_buttons[port] = source.shoulder_buttons[port];
         pending.camera_buttons[port] = source.camera_buttons[port];
+        pending.pound_buttons[port] = source.pound_buttons[port];
         pending.sight_toggle[port] = source.sight_toggle[port];
     }
     pending.carry_all_weapons = g_controls_draft.carry_all_weapons;
@@ -322,11 +325,11 @@ void CaptureBinding() {
     if (key == kCaptureReserved) {g_notice = "That key is reserved. Choose another key.";return;}
     if (key == kCaptureClear) key = 0;
     g_capture_key = key; g_conflict_action = -1;
-    if (key) for (unsigned i = 0; i < g_controls_draft.bindings.size(); ++i)
+    if (key && g_capture_action != int(kPound)) for (unsigned i = 0; i < g_controls_draft.bindings.size(); ++i)
         if (int(i) != g_capture_action) for (auto old : g_controls_draft.bindings[i].keys)
             if (input::BindingKeysOverlap(old, key)) g_conflict_action = int(i);
     if (g_conflict_action < 0) {
-        auto& binding = g_controls_draft.bindings[g_capture_action];
+        auto& binding = g_capture_action == int(kPound) ? g_controls_draft.pound_keys : g_controls_draft.bindings[g_capture_action];
         if (input::BindingKeysOverlap(key, binding.keys[1 - g_capture_slot])) binding.keys[1 - g_capture_slot] = 0;
         binding.keys[g_capture_slot] = key; g_capture_action = -1;
     }
@@ -505,7 +508,13 @@ std::string BindingLabel(uint32_t key) {
         case VK_UP: return "\xE2\x86\x91";
         case VK_RIGHT: return "\xE2\x86\x92";
         case VK_DOWN: return "\xE2\x86\x93";
-        default: return ControlsKeyName(key);
+        default: {
+            // The menu font lacks square brackets. Respect the active keyboard layout.
+            auto label = ControlsKeyName(key);
+            if (label == "[") return "L Bracket";
+            if (label == "]") return "R Bracket";
+            return label;
+        }
     }
 }
 
@@ -614,7 +623,9 @@ void ControllerLayoutContent(float scale) {
                 if (!input::BeginPadCapture(ControlsPort())) g_pad_capture_action = -1;
             } else {
                 if (result <= 16) {
-                    if (extra) {
+                    if (g_pad_capture_action == int(kPound)) {
+                        ExtraPadButton(kPound) = int(result - 1);
+                    } else if (extra) {
                         auto& buttons = g_controls_draft.weapon_buttons[ControlsPort()];
                         for (auto& button : buttons) if (button == int(result - 1)) button = -1;
                         auto& walk = g_controls_draft.walk_buttons[ControlsPort()];
@@ -652,7 +663,7 @@ void ControllerLayoutContent(float scale) {
     ImGui::SetCursorPos({0, 160 * scale});
     ImGui::BeginChild("Controller layout scroll", {938 * scale, 280 * scale + extra_height}, ImGuiChildFlags_NavFlattened);
     ImGui::BeginDisabled(capturing);
-    constexpr unsigned order[]{8,9,10,11,14,15,13,12,6,7,0,1,2,3,4,5,16,17,20,21,22,23,24};
+    constexpr unsigned order[]{8,9,10,11,14,15,13,12,6,7,0,1,2,3,4,5,16,17,20,21,22,23,24,kPound};
     for (unsigned index : order) {
         if (view::FirstPersonOnly() && (index == unsigned(input::PcAction::SwapShoulder) || index == unsigned(input::PcAction::CycleCamera))) continue;
         const bool stick = index == 16 || index == 17;
@@ -668,7 +679,7 @@ void ControllerLayoutContent(float scale) {
         const char* description = stick ? "Move the stick in the direction you want to go."
                                         : ActionDescription(index);
         if (stick && look) description = "Turn and aim with this stick.";
-        if (extra && index != unsigned(input::PcAction::SwapShoulder)) description = "Gameplay override; menus unchanged.";
+        if (extra && index != kPound && index != unsigned(input::PcAction::SwapShoulder)) description = "Gameplay override; menus unchanged.";
         if (!KnownPreset() && !extra) {
             name = stick ? (left ? "LEFT STICK" : "RIGHT STICK") : "BUTTON ACTION";
             description = "Choose a known layout to see this action.";
@@ -731,6 +742,7 @@ void ControllerLayoutContent(float scale) {
         g_controls_draft.walk_buttons[ControlsPort()] = -1;
         g_controls_draft.shoulder_buttons[ControlsPort()] = -1;
         g_controls_draft.camera_buttons[ControlsPort()] = -1;
+        g_controls_draft.pound_buttons[ControlsPort()] = -1;
         g_notice = "Controller buttons reset in this draft. Apply from Controls to save.";
     }
     ImGui::SetCursorPos({720 * scale, 542 * scale + extra_height});
@@ -871,12 +883,20 @@ void ControlsContent(float scale, bool just_opened) {
             "Hold the middle mouse button to select a weapon. Slows time in solo play only." :
             "Enable Carry All Weapons to use the weapon wheel.");
     }
+    if (!player_two) {
+        { MenuRow row("HIT MARKER", layout.Row(), scale); Toggle("##hit marker", g_controls_draft.hit_marker); }
+        layout.Help("Solo play. A small X flashes on the crosshair when your attack damages an enemy.");
+    }
     { MenuRow row("CARRY ALL WEAPONS", layout.Row(), scale);
       Toggle("##carry all weapons", g_controls_draft.carry_all_weapons); }
     layout.Help("Both players. Extra weapons stay stored until this is on.");
     { MenuRow row("KEEP STARTING REVOLVER", layout.Row(), scale);
       Toggle("##keep starting revolver", g_controls_draft.keep_starting_revolver); }
     layout.Help("Keep the starting revolver after receiving the Redeemer. Applies at weapon changes and chapter starts.");
+    if (!player_two) {
+        { MenuRow row("LOOK AFTER JUMP CANCEL", layout.Row(), scale); Toggle("##jump cancel look", g_controls_draft.jump_cancel_look); }
+        layout.Help("Solo play. Keep looking with the mouse or stick during the drop.");
+    }
     if (!player_two) {
     layout.Section("KEYBOARD AND MOUSE BINDINGS");
     layout.Place();
@@ -887,7 +907,7 @@ void ControlsContent(float scale, bool just_opened) {
         ImGui::TableSetupColumn(language::Text("PRIMARY"), ImGuiTableColumnFlags_WidthFixed, 180 * scale);
         ImGui::TableSetupColumn(language::Text("ALT KEY"), ImGuiTableColumnFlags_WidthFixed, 180 * scale);
         ImGui::TableHeadersRow();
-        constexpr unsigned order[]{16,17,18,19,22,23,24,20,21,15,14,8,9,10,11,12,13,6,7,4,5,0,1,2,3};
+        constexpr unsigned order[]{16,17,18,19,22,23,24,kPound,20,21,15,14,8,9,10,11,12,13,6,7,4,5,0,1,2,3};
         for (unsigned action : order) {
             if (view::FirstPersonOnly() && (action == unsigned(input::PcAction::SwapShoulder) || action == unsigned(input::PcAction::CycleCamera))) continue;
             const bool available = !WeaponCycleAction(action) || g_controls_draft.carry_all_weapons;
@@ -900,7 +920,7 @@ void ControlsContent(float scale, bool just_opened) {
             ImGui::SetWindowFontScale(row_font_scale); ImGui::PopTextWrapPos();
             for (int slot = 0; slot < 2; ++slot) {
                 ImGui::TableNextColumn(); ImGui::PushID(slot);
-                auto label = BindingLabel(g_controls_draft.bindings[action].keys[slot]);
+                auto label = BindingLabel((action == kPound ? g_controls_draft.pound_keys : g_controls_draft.bindings[action]).keys[slot]);
                 bool waiting = capturing && g_capture_action == int(action) && g_capture_slot == slot;
                 if (!capturing && g_conflict_action < 0 && g_binding_focus == int(action) * 2 + slot) {
                     if (available) ImGui::SetKeyboardFocusHere();
@@ -959,6 +979,7 @@ void ControlsContent(float scale, bool just_opened) {
                 g_controls_draft.walk_buttons[port] = previous.walk_buttons[port];
                 g_controls_draft.shoulder_buttons[port] = previous.shoulder_buttons[port];
                 g_controls_draft.camera_buttons[port] = previous.camera_buttons[port];
+        g_controls_draft.pound_buttons[port] = previous.pound_buttons[port];
                 g_controls_draft.sight_toggle[port] = previous.sight_toggle[port];
             }
             g_notice = "PC defaults restored in this draft. Select Apply to save.";
@@ -1769,9 +1790,16 @@ void DarkwatchGraphicsUi(double fps) {
     layout.Help("Original frame trails and double-image effect. Off gives a clearer view.");
     }
     { MenuRow row("FIELD OF VIEW", layout.Row(), scale);
-    int fov = int(g_view_draft.fov_percent);
-    if (ImGui::SliderInt("##fov", &fov, 50, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp)) g_view_draft.fov_percent = uint32_t(fov);
-    layout.Help("100% = original view. Zoom is preserved.");
+    // Display the unzoomed horizontal angle. Keep the original stored scale,
+    // including existing profiles, and let native zoom continue to animate.
+    const float half = std::tan(35.f * 0.01745329252f) * app::RenderAspect() * .75f;
+    const auto degrees = [half](int percent) {
+        return int(std::lround(114.591559f * std::atan(half * percent / 100.f)));
+    };
+    int fov = degrees(g_view_draft.fov_percent);
+    if (half > 0 && ImGui::SliderInt("##fov", &fov, degrees(50), degrees(200), "%d deg", ImGuiSliderFlags_AlwaysClamp))
+        g_view_draft.fov_percent = uint32_t(std::clamp(std::lround(100.f * std::tan(fov * .00872664626f) / half), 50L, 200L));
+    layout.Help("Horizontal degrees in solo play before zoom.");
     }
     { MenuRow row("WEAPON FOV", layout.Row(), scale);
     int weapon_fov = int(g_view_draft.viewmodel_fov_percent);

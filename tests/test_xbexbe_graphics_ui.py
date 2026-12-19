@@ -193,6 +193,7 @@ static bool quit_post_ok=true;
 static darkwatch::GraphicsRouteState route;
 static uint8_t memory[0x500000];
 namespace app {
+float RenderAspect(){return 16.f/9.f;}
 const GameInfo kGame{.settings="test-settings.toml"};
 Settings& Get(){return actual;} Settings Snapshot(){return actual;}
 Settings Normalize(Settings s){s.render_percent=std::clamp(s.render_percent,25u,200u);return s;}
@@ -403,6 +404,8 @@ static input::Pad Poll(unsigned buttons=0,unsigned a=0,unsigned b=0){
  DarkwatchGraphicsPad(0,p);return p;
 }
 int main(){
+ CHECK(BindingLabel('[')=="L Bracket" && BindingLabel(']')=="R Bracket");
+ CHECK(BindingLabel('Q')=="Q" && BindingLabel(0)=="Unbound");
  ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;
  io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard|ImGuiConfigFlags_NavEnableGamepad;
  ImFontConfig config;config.SizePixels=22;g_body=io.Fonts->AddFontDefault(&config);g_title=g_body;
@@ -492,7 +495,7 @@ int main(){
  CHECK(g_view_draft.forever_ragdolls&&!darkwatch::view::Snapshot().forever_ragdolls);
  SelectQuality("##forever_ragdolls",0,"Off");CHECK(!g_view_draft.forever_ragdolls);
  SelectQuality("##forever_ragdolls",1,"On");
- CHECK(slider_ranges["##fov"].second==200);
+ CHECK(slider_ranges["##fov"].first==50 && slider_ranges["##fov"].second==124);
  ClickNamed("APPLY");CHECK(saves==1&&actual.render_percent>100&&!g_confirm);
  CHECK(!actual.vsync&&actual.fps_cap==144&&actual.msaa_samples==4&&actual.aniso==16);
  Poll();CHECK(subtitle_calls==1&&route.subtitles);
@@ -909,7 +912,7 @@ int main(){
   const auto other=input::maps[(port+1)%4];const auto pc=darkwatch::controls;
   const auto applied=input::pad_applies,saved=saves;
   ClickNamed("CONTROLLER LAYOUT...",true);Frame();CHECK(g_controller_layout&&g_layout_family==family);
-  CHECK(layout_rows.size()==23);
+  CHECK(layout_rows.size()==24);
   ClickLayoutRow(0);CHECK(g_pad_capture_action==8&&input::pad_capture&&input::pad_owner==int(port));
   // B is a valid gameplay binding and must not also close the layout.
   input::pad_capture_result=10;io.AddKeyEvent(ImGuiKey_GamepadFaceRight,true);Frame();
@@ -1148,7 +1151,7 @@ int main(){
    CHECK(!std::strcmp(ActionDescription(21),"Equip the previous carried weapon."));
   }
   g_original_draft.controller_preset=0;
-  ClickNamed("CONTROLLER LAYOUT...",true);Frame();CHECK(layout_rows.size()==23);
+  ClickNamed("CONTROLLER LAYOUT...",true);Frame();CHECK(layout_rows.size()==24);
   const auto normal=g_pad_draft;
   ClickLayoutRow(18);CHECK(g_pad_capture_action==20&&input::pad_owner==int(port));
   for(unsigned reserved:{5u,6u}){
@@ -1164,7 +1167,7 @@ int main(){
   // Unbind is an actual separate, reachable button beside the selected action.
   Frame();auto r=layout_rows[18].second;auto* child=ImGui::FindWindowByName("Controls")->DC.ChildWindows[0];
   ImGui::SetScrollY(child,child->Scroll.y+(r.y+r.w)/2-(child->InnerRect.Min.y+child->InnerRect.Max.y)/2);Frame();Frame();
-  CHECK(repeated_buttons["UNBIND"].size()==5);auto point=repeated_buttons["UNBIND"][0];Click(point.x,point.y);Frame();
+  CHECK(repeated_buttons["UNBIND"].size()==6);auto point=repeated_buttons["UNBIND"][0];Click(point.x,point.y);Frame();
   CHECK(g_controls_draft.weapon_buttons[port][0]==-1&&g_controls_draft.weapon_buttons[port][1]==6);
   ClickLayoutRow(18);input::pad_capture_result=9;Frame();Frame();
   ClickNamed("BACK");Frame();
@@ -1526,14 +1529,14 @@ int main(){
    darkwatch::capture_result='H';darkwatch::capture_active=false;Frame();Frame();
    CHECK(g_controls_draft.bindings[22].keys[0]=='H'&&!g_controls_draft.carry_all_weapons);
   }
-  ClickNamed("CONTROLLER LAYOUT...",true);Frame();CHECK(layout_rows.size()==23);
+  ClickNamed("CONTROLLER LAYOUT...",true);Frame();CHECK(layout_rows.size()==24);
   const auto normal=g_pad_draft;ClickLayoutRow(20);CHECK(g_pad_capture_action==22&&input::pad_owner==int(port));
   for(unsigned reserved:{5u,6u}){input::pad_capture_result=reserved;Frame();Frame();CHECK(input::pad_capture&&g_pad_capture_action==22&&g_controls_draft.walk_buttons[port]==-1);}
   // A physical button can have only one gameplay override, including dormant weapon overrides.
   g_controls_draft.weapon_buttons[port]={6,7};input::pad_capture_result=7;Frame();Frame();
   CHECK(g_controls_draft.walk_buttons[port]==6&&g_controls_draft.weapon_buttons[port][0]==-1&&g_controls_draft.weapon_buttons[port][1]==7&&g_pad_draft==normal);
   CHECK(darkwatch::controls.walk_buttons[port]==-1);
-  Frame();CHECK(repeated_buttons["UNBIND"].size()==5);auto unbind=repeated_buttons["UNBIND"][2];Click(unbind.x,unbind.y);Frame();
+  Frame();CHECK(repeated_buttons["UNBIND"].size()==6);auto unbind=repeated_buttons["UNBIND"][2];Click(unbind.x,unbind.y);Frame();
   CHECK(g_controls_draft.walk_buttons[port]==-1&&g_controls_draft.weapon_buttons[port][1]==7);
   ClickLayoutRow(20);input::pad_capture_result=9;Frame();Frame();
   ClickNamed("BACK");Frame();SelectQuality("##carry all weapons",1,"On");
@@ -1586,7 +1589,7 @@ int main(){
    darkwatch::capture_result=VK_XBUTTON2;darkwatch::capture_active=false;Frame();Frame();
    CHECK(g_controls_draft.bindings[23].keys[0]==VK_XBUTTON2&&!g_controls_draft.carry_all_weapons);
   }
-  ClickNamed("CONTROLLER LAYOUT...",true);Frame();CHECK(layout_rows.size()==23);
+  ClickNamed("CONTROLLER LAYOUT...",true);Frame();CHECK(layout_rows.size()==24);
   const auto normal=g_pad_draft;ClickLayoutRow(21);CHECK(g_pad_capture_action==23&&input::pad_owner==int(port));
   for(unsigned reserved:{5u,6u}){input::pad_capture_result=reserved;Frame();Frame();CHECK(input::pad_capture&&g_controls_draft.shoulder_buttons[port]==-1);}
   // Shoulder, Walk and weapon overrides compete for one physical button even with Carry All off.
@@ -1596,7 +1599,7 @@ int main(){
   CHECK(g_controls_draft.walk_buttons[port]==6&&g_controls_draft.shoulder_buttons[port]==-1);
   g_controls_draft.weapon_buttons[port]={7,8};ClickLayoutRow(21);input::pad_capture_result=8;Frame();Frame();
   CHECK(g_controls_draft.shoulder_buttons[port]==7&&g_controls_draft.weapon_buttons[port][0]==-1&&g_controls_draft.weapon_buttons[port][1]==8);
-  Frame();CHECK(repeated_buttons["UNBIND"].size()==5);auto unbind=repeated_buttons["UNBIND"][3];Click(unbind.x,unbind.y);Frame();
+  Frame();CHECK(repeated_buttons["UNBIND"].size()==6);auto unbind=repeated_buttons["UNBIND"][3];Click(unbind.x,unbind.y);Frame();
   CHECK(g_controls_draft.shoulder_buttons[port]==-1&&g_controls_draft.walk_buttons[port]==6);
   ClickLayoutRow(21);input::pad_capture_result=13;Frame();Frame();ClickNamed("BACK");Frame();
   darkwatch::controls.shoulder_buttons[1-port]=11;const auto keyboard=darkwatch::controls.bindings;
@@ -2012,7 +2015,7 @@ int main(){
   OpenControls(port);Frame();
   CHECK(std::find(rendered_text.begin(),rendered_text.end(),"CYCLE CAMERA")==rendered_text.end());
   CHECK(std::find(rendered_text.begin(),rendered_text.end(),"SWAP SHOULDER")==rendered_text.end());
-  ClickNamed("CONTROLLER LAYOUT...",true);Frame();CHECK(layout_rows.size()==21);
+  ClickNamed("CONTROLLER LAYOUT...",true);Frame();CHECK(layout_rows.size()==22);
   ClickNamed("BACK");Frame();HidePage();
  }
  ImGui::DestroyContext();
@@ -2020,6 +2023,34 @@ int main(){
 """
         helpers = GAMEPAD_UI[:GAMEPAD_UI.index("int main(){")]
         ran = self.run_fixture(FIXTURE[:FIXTURE.index("int main(){")] + helpers + driver)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_pound_binding_shares_keyboard_and_pad(self):
+        driver = r'''
+int main(){
+ ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;
+ ImFontConfig font;font.SizePixels=22;g_body=io.Fonts->AddFontDefault(&font);g_title=g_body;
+ unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+ darkwatch::controls=darkwatch::ControlsDefaults();
+ for(unsigned port:{0u,1u}){
+  OpenControls(port);
+  if(!port){
+   g_capture_action=int(kPound);g_capture_slot=0;
+   darkwatch::capture_result='V';CaptureBinding();
+   CHECK(g_conflict_action<0&&g_controls_draft.pound_keys.keys[0]=='V'&&g_controls_draft.bindings[23].keys[0]=='V');
+  }
+  ClickNamed("CONTROLLER LAYOUT...",true);Frame();const auto original=g_pad_draft;
+  ClickLayoutRow(23);CHECK(g_pad_capture_action==int(kPound));
+  input::pad_capture_result=9+port;Frame();Frame();
+  CHECK(g_pad_draft==original&&g_controls_draft.pound_buttons[port]==int(8+port));
+  ClickNamed("BACK");Frame();ClickNamed("APPLY");Poll();Frame();
+  CHECK(darkwatch::controls.pound_buttons[0]==8&&darkwatch::controls.pound_keys.keys[0]=='V');
+  CHECK(darkwatch::controls.pound_buttons[port]==int(8+port));HidePage();
+ }
+ ImGui::DestroyContext();
+}
+'''
+        ran = self.run_fixture(FIXTURE[:FIXTURE.index("int main(){")] + GAMEPAD_UI[:GAMEPAD_UI.index("int main(){")] + driver)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
     def test_camera_cycle_bindings_and_player_isolation(self):

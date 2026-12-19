@@ -67,6 +67,9 @@ bool ControlsApply(const ControlsSettings& settings) {
         if (button >= 0 && (button == next.walk_buttons[port] || button == next.shoulder_buttons[port] ||
             button == next.weapon_buttons[port][0] || button == next.weapon_buttons[port][1])) return false;
     }
+    for (int button : next.pound_buttons)
+        if (button < -1 || button >= 16 || button == 4 || button == 5) return false;
+    for (auto key : next.pound_keys.keys) if (key > input::kMouseWheelDown) return false;
     next.mouse_millidegrees = std::clamp(next.mouse_millidegrees, 1u, 1000u);
     next.zoom_sensitivity_percent = std::clamp(next.zoom_sensitivity_percent, 10u, 200u);
     std::lock_guard lock(g_controls_lock);
@@ -88,9 +91,11 @@ void ControlsLoad(const void* table) {
     if (zoom) next.zoom_sensitivity_percent = uint32_t(std::clamp(*zoom, int64_t(10), int64_t(200)));
     next.aim_assistance = t["aim_assistance"].value_or(next.aim_assistance);
     next.aim_centering = t["aim_centering"].value_or(next.aim_centering);
+    next.hit_marker = t["hit_marker"].value_or(next.hit_marker);
     next.carry_all_weapons = t["carry_all_weapons"].value_or(false);
     next.keep_starting_revolver = t["keep_starting_revolver"].value_or(false);
     next.weapon_wheel = t["weapon_wheel"].value_or(true);
+    next.jump_cancel_look = t["jump_cancel_look"].value_or(next.jump_cancel_look);
     if (const auto* buttons = t["weapon_cycle_buttons"].as_table()) {
         for (unsigned port = 0; port < 4; ++port) {
             const auto* row = (*buttons)[kPlayerKeys[port]].as_array();
@@ -137,6 +142,16 @@ void ControlsLoad(const void* table) {
                 *value != next.walk_buttons[port] && *value != next.shoulder_buttons[port] &&
                 *value != next.weapon_buttons[port][0] && *value != next.weapon_buttons[port][1])
                 next.camera_buttons[port] = int(*value);
+        }
+    if (auto* a = t["ground_pound_buttons"].as_array(); a && a->size() == 4)
+        for (unsigned i=0; i<4; ++i) {
+            auto b = (*a)[i].value_or(int64_t(-1));
+            if (b >= 0 && b < 16 && b != 4 && b != 5) next.pound_buttons[i] = int(b);
+        }
+    if (auto* a = t["ground_pound_keys"].as_array(); a && a->size() == 2)
+        for (unsigned i=0; i<2; ++i) {
+            auto key = (*a)[i].value_or(int64_t(0));
+            if (key > 0 && key <= input::kMouseWheelDown) next.pound_keys.keys[i] = uint32_t(key);
         }
     bool malformed = false;
     if (auto* bindings = t["key_bindings"].as_table()) {
@@ -191,13 +206,18 @@ void ControlsSave(void* table) {
     t.insert_or_assign("aim_deadzone", toml::array{dz[0], dz[1], dz[2], dz[3]});
     t.insert_or_assign("aim_assistance", settings.aim_assistance);
     t.insert_or_assign("aim_centering", settings.aim_centering);
+    t.insert_or_assign("hit_marker", settings.hit_marker);
     t.insert_or_assign("carry_all_weapons", settings.carry_all_weapons);
     t.insert_or_assign("keep_starting_revolver", settings.keep_starting_revolver);
     t.insert_or_assign("weapon_wheel", settings.weapon_wheel);
+    t.insert_or_assign("jump_cancel_look", settings.jump_cancel_look);
     t.erase("ground_pound_anytime"); // Retire the testing override; the rune always gates this power.
     t.insert_or_assign("walk_toggle", toml::array{settings.walk_toggle[0], settings.walk_toggle[1], settings.walk_toggle[2], settings.walk_toggle[3]});
     t.insert_or_assign("walk_buttons", toml::array{settings.walk_buttons[0], settings.walk_buttons[1], settings.walk_buttons[2], settings.walk_buttons[3]});
     t.insert_or_assign("shoulder_buttons", toml::array{settings.shoulder_buttons[0], settings.shoulder_buttons[1], settings.shoulder_buttons[2], settings.shoulder_buttons[3]});
+    const auto& pound = settings.pound_buttons;
+    t.insert_or_assign("ground_pound_buttons", toml::array{pound[0], pound[1], pound[2], pound[3]});
+    t.insert_or_assign("ground_pound_keys", toml::array{int64_t(settings.pound_keys.keys[0]), int64_t(settings.pound_keys.keys[1])});
     t.insert_or_assign("camera_buttons", toml::array{settings.camera_buttons[0], settings.camera_buttons[1], settings.camera_buttons[2], settings.camera_buttons[3]});
     toml::table weapon_buttons;
     for (unsigned port = 0; port < 4; ++port)

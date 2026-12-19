@@ -1,5 +1,9 @@
 # Credits
 
+- **[@Alcostrider](https://github.com/Alcostrider)** suggested the changes in #71–76 and supplied the keyboard and mouse crosshair, precise hits, jump-cancel look, Coyote controls and hit marker patches. The submitted patch headers credit Claude. Ground Pound rebinding was their suggestion in #73.
+- **[@shadowcla02](https://github.com/shadowcla02)** suggested displaying field of view in degrees in #77.
+
+
 - **[XeGTAO — Intel](https://github.com/GameTechDev/XeGTAO):** the MIT-licensed
   ambient-occlusion implementation, adapted for the game's Direct3D 12 renderer.
   Its pinned source and license are retained with the runtime patch.
@@ -10,7 +14,8 @@
 - **[Kawaii Physics — pafuhana1213](https://github.com/pafuhana1213/KawaiiPhysics):**
   the optional private secondary-motion prototype adapts the MIT-licensed solver
   from [KawaiiPhysics-SB](https://github.com/VelouriasMoon/KawaiiPhysics-SB).
-  The MIT license and attribution are retained in `licenses/KawaiiPhysics.txt`.
+  Attribution and scope are recorded in `docs/KAWAII_PROTOTYPE.md`; the license is
+  retained in `licenses/KawaiiPhysics.txt`.
 
 - **[BitJager-dev](https://github.com/BitJager-dev/DarkwatchDarkerEdition/tree/linux-umu-no-steam/launcher/linux/umu):** Linux gameplay testing and umu-launcher setup notes that informed the optional no-Steam launcher integration. See [issue #53](https://github.com/linkssy2/DarkwatchDarkerEdition/issues/53).
 
