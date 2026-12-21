@@ -106,6 +106,7 @@ bool ObservedCombo(const char* label,int* current,const char* items,int maximum=
  observe|=record_combo_text&&std::string(label)=="##ground pound anytime";
  observe|=record_combo_text&&std::string(label)=="##sight mode";
  observe|=record_combo_text&&std::string(label)=="##motion_blur";
+ observe|=record_combo_text&&std::string(label)=="##enhanced_blood";
  observe|=record_combo_text&&std::string(label)=="##aspect";
  observe|=record_combo_text&&std::string(label)=="##camera_mode";
  observe|=record_combo_text&&std::string(label)=="##ui_aspect";
@@ -441,7 +442,7 @@ int main(){
  ClickField("##fov",.8f);CHECK(g_view_draft.fov_percent>100&&darkwatch::view::Snapshot().fov_percent==100);
  const auto world_fov=g_view_draft.fov_percent;
  ClickField("##weapon_fov",.8f);CHECK(g_view_draft.viewmodel_fov_percent>100&&darkwatch::view::Snapshot().viewmodel_fov_percent==100&&g_view_draft.fov_percent==world_fov);
- CHECK(slider_formats["##weapon_fov"]=="%d%%"&&slider_ranges["##weapon_fov"].first==50&&slider_ranges["##weapon_fov"].second==150);
+ CHECK(slider_formats["##weapon_fov"]=="%d deg"&&slider_ranges["##weapon_fov"].first==50&&slider_ranges["##weapon_fov"].second==109);
  CHECK(std::find(rendered_text.begin(),rendered_text.end(),"WEAPON FOV")!=rendered_text.end());
  CHECK(std::find(rendered_text.begin(),rendered_text.end(),"Changes gun and hand framing.")!=rendered_text.end());
  CHECK(std::find(rendered_text.begin(),rendered_text.end(),"Level cutscenes only.")!=rendered_text.end());
@@ -1950,6 +1951,54 @@ int main(){
 
 
 
+    def test_controller_fov_and_held_navigation(self):
+        helpers = GAMEPAD_UI[:GAMEPAD_UI.index("int main(){")] + PLAYER_VIEW_UI[:PLAYER_VIEW_UI.index("int main(){")]
+        driver = r'''
+int main(){
+ ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;
+ io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard|ImGuiConfigFlags_NavEnableGamepad;
+ ImFontConfig font;font.SizePixels=22;g_body=io.Fonts->AddFontDefault(&font);g_title=g_body;
+ unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+ record_combo_text=false;io.AddMousePosEvent(-100,-100);
+ for(int fps:{30,60,144})for(unsigned port:{0u,1u}){
+  view::Apply({},port);OpenViewPage(port,port!=0);PadFrames(port,0,6);
+  auto hold=[&](int x,int y,int frames){
+   int changes=0;
+   for(int f=0;f<frames;++f){
+    if(port)Poll();
+    input::Pad pad{};pad.connected=true;pad.lx=x;pad.ly=y;
+    auto prev=GImGui->NavId;DarkwatchGraphicsPad(port,pad);Frame(1.f/fps);
+    changes+=prev!=GImGui->NavId;
+   }
+   PadFrames(port);return changes;
+  };
+  int rows=hold(0,-30000,fps);
+  std::printf("controller %u %d FPS: %d rows in one second\n",port,fps,rows);std::fflush(stdout);
+  CHECK(rows>=5&&rows<=7);
+  CHECK(hold(0,30000,fps/5)==1);
+  Navigate(port,2,field_ids["##fov"]);
+  PadTap(port,8);CHECK(g_view_draft.fov_percent>100&&g_view_draft.viewmodel_fov_percent==100);
+  CHECK(GImGui->NavId==field_ids["##fov"]);
+  auto first=g_view_draft.fov_percent;PadTap(port,4);CHECK(g_view_draft.fov_percent<first);
+  PadTap(port,16);PadTap(port,8);CHECK(g_view_draft.fov_percent==first);
+  PadTap(port,32);CHECK(g_open);
+  Navigate(port,2,field_ids["##weapon_fov"]);
+  hold(30000,0,fps);CHECK(g_view_draft.viewmodel_fov_percent>105&&g_view_draft.viewmodel_fov_percent<135);
+  auto weapon=g_view_draft.viewmodel_fov_percent;
+  PadTap(port,16);PadTap(port,4);CHECK(g_view_draft.viewmodel_fov_percent<weapon);
+  PadTap(port,32);CHECK(g_open&&g_view_draft.fov_percent==first);
+  CHECK(view::Snapshot(port).viewmodel_fov_percent==100);
+  const auto draft=g_view_draft,other=view::Snapshot(1-port);
+  Navigate(port,2,button_ids["APPLY"]);PadTap(port,16);
+  CHECK(SameView(view::Snapshot(port),draft)&&SameView(view::Snapshot(1-port),other));
+  OpenViewPage(port,port!=0);CHECK(SameView(g_view_draft,draft));HidePage();
+ }
+ ImGui::DestroyContext();
+}
+'''
+        ran = self.run_fixture(FIXTURE[:FIXTURE.index("int main(){")] + helpers + driver)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
     def test_camera_modes_using_each_players_controller(self):
         helpers = GAMEPAD_UI[:GAMEPAD_UI.index("int main(){")] + PLAYER_VIEW_UI[:PLAYER_VIEW_UI.index("int main(){")]
         driver = r'''
@@ -2106,8 +2155,13 @@ int main(){
   CHECK(g_view_draft.motion_blur&&view::Snapshot(player).motion_blur);
   SelectQuality("##motion_blur",0,"Off");
   CHECK(!g_view_draft.motion_blur&&view::Snapshot(player).motion_blur);
+  SelectQuality("##enhanced_blood",1,"On");
+  CHECK(g_view_draft.enhanced_blood&&!view::Snapshot(player).enhanced_blood);
   ClickNamed("APPLY");CHECK(!view::Snapshot(player).motion_blur&&!view::Snapshot(1-player).motion_blur);
+  CHECK(view::Snapshot(1-player).enhanced_blood);
+  SelectQuality("##enhanced_blood",0,"Off");
   SelectQuality("##motion_blur",1,"On");ClickNamed("BACK");
+  CHECK(view::Snapshot(player).enhanced_blood);
   CHECK(!view::Snapshot(player).motion_blur);
  }
  ImGui::DestroyContext();

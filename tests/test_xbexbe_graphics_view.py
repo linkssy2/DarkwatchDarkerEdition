@@ -164,6 +164,19 @@ int main(){using namespace darkwatch::view;
 }
 ''')
 
+    def test_enhanced_blood_shared_opt_in(self):
+        self.run_fixture(FIXTURE[:FIXTURE.index("int main(){")] + r'''
+int main(){using namespace darkwatch::view;
+ for(const char* text:{"","enhanced_blood=1","enhanced_blood='true'"}){
+  Write(text);app::Load();CHECK(!Snapshot().enhanced_blood);
+ }
+ auto s=Snapshot(2);s.enhanced_blood=true;Apply(s,2);
+ CHECK(app::Save());Apply({});app::Load();
+ for(unsigned i=0;i<4;++i)CHECK(Snapshot(i).enhanced_blood);
+ Apply({});CHECK(app::Save());app::Load();CHECK(!Snapshot().enhanced_blood);
+}
+''')
+
     def test_first_person_body_per_player_toggle_and_persistence(self):
         self.run_fixture(FIXTURE[:FIXTURE.index("int main(){")] + r'''
 int main(){using namespace darkwatch::view;

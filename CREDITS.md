@@ -1,5 +1,7 @@
 # Credits
 
+- **[@Fr0stban3](https://github.com/Fr0stban3)** suggested more visible blood effects in [#63](https://github.com/linkssy2/DarkwatchDarkerEdition/issues/63).
+
 - **[@Alcostrider](https://github.com/Alcostrider)** suggested the changes in #71–76 and supplied the keyboard and mouse crosshair, precise hits, jump-cancel look, Coyote controls and hit marker patches. The submitted patch headers credit Claude. Ground Pound rebinding was their suggestion in #73.
 - **[@shadowcla02](https://github.com/shadowcla02)** suggested displaying field of view in degrees in #77.
 

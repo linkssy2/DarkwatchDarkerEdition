@@ -1,4 +1,4 @@
-# Darkwatch: Darker Edition 0.8.7 — Experimental Linux / Proton
+# Darkwatch: Darker Edition 0.8.8 — Experimental Linux / Proton
 
 **Online play is early / experimental and still has known issues.** Player Two
 enemy hits can fail; enemy, ragdoll, event and cutscene synchronization remain

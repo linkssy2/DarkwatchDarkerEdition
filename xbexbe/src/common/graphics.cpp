@@ -550,12 +550,51 @@ void PadNavigation() {
         GImGui->NavDisableHighlight = false;
         GImGui->NavDisableMouseHover = true;
     }
+    // Pulse directions once per step instead of inheriting ImGui's fast
+    // keyboard repeat. Keep A/B held for capture and confirmation.
+    static double repeat_at[4]{};
+    const double now = ImGui::GetTime();
+    const uint32_t held = p & previous;
     previous = p;
+    for (unsigned i = 0; i < 4; ++i) {
+        const uint32_t bit = 1u << i;
+        if (!(p & bit)) continue;
+        if (!(held & bit)) repeat_at[i] = now + .35;
+        else if (now < repeat_at[i]) p &= ~bit;
+        else repeat_at[i] = now + (i < 2 ? .13 : .08);
+    }
     constexpr ImGuiKey keys[] = {ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown,
         ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadFaceDown,
         ImGuiKey_GamepadFaceRight};
     for (unsigned i = 0; i < std::size(keys); ++i) io.AddKeyEvent(keys[i], (p & (1u << i)) != 0);
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+}
+
+// Both projections use the same unzoomed base. Retain the profile scale
+// until the user changes the angle, including when several scales round alike.
+void FovSlider(const char* id, uint32_t& percent, int maximum) {
+    const float half = std::tan(35.f * 0.01745329252f) * app::RenderAspect() * .75f;
+    if (!(half > 0) || !std::isfinite(half)) return;
+    const auto degrees = [half](int scale) {
+        return int(std::lround(114.591559f * std::atan(half * scale / 100.f)));
+    };
+    const int low = degrees(50), high = degrees(maximum);
+    int angle = degrees(percent);
+    bool changed = ImGui::SliderInt(id, &angle, low, high, "%d deg", ImGuiSliderFlags_AlwaysClamp);
+    // Allow direct adjustment on focus as well as A to enter slider editing.
+    if (ImGui::IsItemFocused() && !ImGui::IsAnyItemActive() && !ImGui::IsItemDeactivated()) {
+        const int step = int(ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false)) -
+                         int(ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false));
+        if (step) {
+            ImGui::NavMoveRequestCancel();
+            angle = std::clamp(angle + step, low, high);
+            changed = angle != degrees(percent);
+        }
+    }
+    if (changed) {
+        const long scale = std::lround(100.f * std::tan(angle * .00872664626f) / half);
+        percent = angle == low ? 50 : angle == high ? maximum : std::clamp(scale, 50L, long(maximum));
+    }
 }
 
 bool GamepadBack() {
@@ -1790,20 +1829,11 @@ void DarkwatchGraphicsUi(double fps) {
     layout.Help("Original frame trails and double-image effect. Off gives a clearer view.");
     }
     { MenuRow row("FIELD OF VIEW", layout.Row(), scale);
-    // Display the unzoomed horizontal angle. Keep the original stored scale,
-    // including existing profiles, and let native zoom continue to animate.
-    const float half = std::tan(35.f * 0.01745329252f) * app::RenderAspect() * .75f;
-    const auto degrees = [half](int percent) {
-        return int(std::lround(114.591559f * std::atan(half * percent / 100.f)));
-    };
-    int fov = degrees(g_view_draft.fov_percent);
-    if (half > 0 && ImGui::SliderInt("##fov", &fov, degrees(50), degrees(200), "%d deg", ImGuiSliderFlags_AlwaysClamp))
-        g_view_draft.fov_percent = uint32_t(std::clamp(std::lround(100.f * std::tan(fov * .00872664626f) / half), 50L, 200L));
+    FovSlider("##fov", g_view_draft.fov_percent, 200);
     layout.Help("Horizontal degrees in solo play before zoom.");
     }
     { MenuRow row("WEAPON FOV", layout.Row(), scale);
-    int weapon_fov = int(g_view_draft.viewmodel_fov_percent);
-    if (ImGui::SliderInt("##weapon_fov", &weapon_fov, 50, 150, "%d%%", ImGuiSliderFlags_AlwaysClamp)) g_view_draft.viewmodel_fov_percent = uint32_t(weapon_fov);
+    FovSlider("##weapon_fov", g_view_draft.viewmodel_fov_percent, 150);
     layout.Help("Changes gun and hand framing.");
     }
     layout.Section("HUD AND RETICLE");
@@ -1877,6 +1907,10 @@ void DarkwatchGraphicsUi(double fps) {
     layout.Finish();
     }
     layout.Section("WORLD AND CO-OP");
+    { MenuRow row("ENHANCED BLOOD EFFECTS", layout.Row(), scale);
+    Toggle("##enhanced_blood", g_view_draft.enhanced_blood);
+    layout.Help("Add blood spray and fine droplets when bullets hit enemies.");
+    }
     { MenuRow row("FOREVER RAGDOLLS", layout.Row(), scale);
     Toggle("##forever_ragdolls", g_view_draft.forever_ragdolls);
     layout.Help("Keep bodies interactive until level changes. May reduce performance.");

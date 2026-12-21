@@ -24,11 +24,13 @@ struct Settings {
     bool vertical_split = false;
     bool first_person_body = true;
     bool motion_blur = true;
+    bool enhanced_blood = false;
 };
 // Players are zero-based; out-of-range indices use Player One.
 Settings Snapshot(uint32_t player = 0);
 void SetFirstPersonOnly(bool enabled);
 bool FirstPersonOnly();
+bool EnhancedBlood();
 Settings Normalize(Settings settings);
 void Apply(Settings settings, uint32_t player = 0);
 void Load(const void* table);
