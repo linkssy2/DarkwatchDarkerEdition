@@ -5,6 +5,7 @@ void DarkwatchGraphicsInit();
 void DarkwatchGraphicsWindow(void* window);
 void DarkwatchGraphicsUi(double fps);
 void DarkwatchGraphicsPad(int port, input::Pad& pad);
+void DarkwatchGraphicsReleasePad();
 // Guest draw hook: refresh co-op before its first native draw, without consuming actions.
 void DarkwatchCoopSetupRefresh(uint8_t* base);
 bool DarkwatchGraphicsVisible();

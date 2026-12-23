@@ -597,8 +597,16 @@ void FovSlider(const char* id, uint32_t& percent, int maximum) {
     }
 }
 
-bool GamepadBack() {
-    return ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !g_gamepad_back_consumed;
+bool SettingsBack() {
+    // Called after the rows are drawn. NewFrame can already have dismissed the
+    // dropdown, so its last visible frame also owns this Escape press.
+    static int popup_frame = -2;
+    const int frame = ImGui::GetFrameCount();
+    if (!GImGui->OpenPopupStack.empty()) popup_frame = frame;
+    const bool popup_cancel = popup_frame == frame || popup_frame == frame - 1;
+    return (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !popup_cancel) ||
+           (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !g_gamepad_back_consumed) ||
+           ImGui::IsMouseClicked(ImGuiMouseButton_Right);
 }
 
 void EndSettingsChild() {
@@ -786,8 +794,7 @@ void ControllerLayoutContent(float scale) {
     }
     ImGui::SetCursorPos({720 * scale, 542 * scale + extra_height});
     bool back = MenuButton("BACK", {192 * scale, 39 * scale});
-    if (back || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || GamepadBack() ||
-        ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {g_controller_layout = false; g_layout_returned = true;}
+    if (back || SettingsBack()) {g_controller_layout = false; g_layout_returned = true;}
 }
 
 bool CampaignCheatsAvailable() {
@@ -835,8 +842,7 @@ void CheatsContent(float scale) {
     ImGui::SetCursorPos({220 * scale, 508 * scale + extra});
     if (MenuButton("DISABLE ALL", {300 * scale, 39 * scale})) cheats::options = 0;
     ImGui::SameLine(720 * scale);
-    if (MenuButton("BACK", {192 * scale, 39 * scale}) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-        GamepadBack() || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    if (MenuButton("BACK", {192 * scale, 39 * scale}) || SettingsBack()) {
         Close();
     }
 }
@@ -1027,9 +1033,7 @@ void ControlsContent(float scale, bool just_opened) {
     ImGui::SameLine(720 * scale);
     if (MenuButton("BACK", {192 * scale, 39 * scale})) Close();
     ImGui::EndDisabled();
-    if (!capturing && g_conflict_action < 0 &&
-        (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || GamepadBack() ||
-         ImGui::IsMouseClicked(ImGuiMouseButton_Right))) Close();
+    if (!capturing && g_conflict_action < 0 && SettingsBack()) Close();
 }
 
 void AudioContent(float scale, bool just_opened) {
@@ -1078,8 +1082,7 @@ void AudioContent(float scale, bool just_opened) {
         g_notice = "Audio defaults restored in this draft. Select Apply to save.";
     }
     ImGui::SameLine(720 * scale);
-    if (MenuButton("BACK", {192 * scale, 39 * scale}) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-        GamepadBack() || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) Close();
+    if (MenuButton("BACK", {192 * scale, 39 * scale}) || SettingsBack()) Close();
 }
 
 void CoopContent(float scale, bool just_opened, const CoopSetupState& state) {
@@ -1279,8 +1282,7 @@ void CharactersContent(float scale, bool just_opened) {
     if (MenuButton("CONTINUE", {230 * scale, 39 * scale})) g_character_choice = int(g_character_draft);
     ImGui::EndDisabled();
     ImGui::SameLine(720 * scale);
-    if (MenuButton("BACK", {192 * scale, 39 * scale}) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-        GamepadBack() || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) Close();
+    if (MenuButton("BACK", {192 * scale, 39 * scale}) || SettingsBack()) Close();
 }
 } // namespace
 
@@ -1339,6 +1341,12 @@ void DarkwatchGraphicsWindow(void* window) {
 
 void DarkwatchCoopSetupRefresh(uint8_t* base) {
     PublishCoopSetup(darkwatch::QueryCoopSetup(base));
+}
+
+void DarkwatchGraphicsReleasePad() {
+    // The Guide consumes polls before they can refresh the settings page.
+    g_released = false;
+    g_pad = 0;
 }
 
 void DarkwatchGraphicsPad(int port, input::Pad& pad) {
@@ -1537,10 +1545,13 @@ void DarkwatchGraphicsUi(double fps) {
     if (!visible) {
         g_cheats = false;
         if (g_confirm) Revert();
+        // Cancel only on exit. Repeated cancellation resets the pad baseline
+        // before a second controller can claim the native menus.
+        if (g_open) ControlsCancelCapture();
         g_open = false;
         g_controller_layout = false;
         g_layout_returned = false;
-        ControlsCancelCapture(); g_capture_action = -1; g_conflict_action = -1;
+        g_capture_action = -1; g_conflict_action = -1;
         g_pad_capture_action = g_pad_binding_focus = -1;
         g_binding_focus = -1;
         ImGui::GetIO().MouseDrawCursor = false;
@@ -1676,8 +1687,7 @@ void DarkwatchGraphicsUi(double fps) {
                 g_pause_action = (uint64_t(state.options) << 32) | (i + 1);
         }
         ImGui::EndDisabled();
-        if (g_pause_ready && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || GamepadBack() ||
-            ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
+        if (g_pause_ready && SettingsBack())
             g_pause_action = (uint64_t(state.options) << 32) | 1;
         ImGui::End(); ImGui::PopFont(); ImGui::PopStyleColor(23); ImGui::PopStyleVar(5);
         return;
@@ -1701,8 +1711,7 @@ void DarkwatchGraphicsUi(double fps) {
         ImGui::SameLine(430 * scale);
         const bool accept = MenuButton("QUIT", {210 * scale, 39 * scale});
         ImGui::EndDisabled();
-        if (choice != 2 && (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-            GamepadBack() || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) Close();
+        if (choice != 2 && (cancel || SettingsBack())) Close();
         else if (accept) g_quit_choice = 1;
         ImGui::End(); ImGui::PopFont(); ImGui::PopStyleColor(23); ImGui::PopStyleVar(5);
         return;
@@ -1929,14 +1938,13 @@ void DarkwatchGraphicsUi(double fps) {
         ImGui::SetCursorPos({220 * scale, 541 * scale + extra_height});
         if (MenuButton("KEEP", {310 * scale, 39 * scale})) SaveChanges();
         ImGui::SameLine(550 * scale);
-        if (MenuButton("REVERT", {362 * scale, 39 * scale}) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || GamepadBack() || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) Revert();
+        if (MenuButton("REVERT", {362 * scale, 39 * scale}) || SettingsBack()) Revert();
     } else {
         ImGui::SetCursorPos({220 * scale, 541 * scale + extra_height});
         if (MenuButton("APPLY", {300 * scale, 39 * scale})) ApplyChanges();
         ImGui::SameLine(650 * scale);
         if (MenuButton("BACK", {262 * scale, 39 * scale})) Close();
-        if (!g_confirm && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || GamepadBack() ||
-            ImGui::IsMouseClicked(ImGuiMouseButton_Right))) Close();
+        if (!g_confirm && SettingsBack()) Close();
     }
     ImGui::End(); ImGui::PopFont(); ImGui::PopStyleColor(23); ImGui::PopStyleVar(5);
 }

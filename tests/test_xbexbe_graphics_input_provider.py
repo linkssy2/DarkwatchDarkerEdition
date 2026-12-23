@@ -246,14 +246,21 @@ int main(){
  io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);g_modes={{1280,720}};
  fake_init=true;fake_count=2;input::SetSinglePlayerController(true);input::Init();input::SetMenuMode(true);
  Frame();SyncInput(window);ConnectedFrames();
- unsigned owner=0;
+ // Before any overlay has opened, a second controller can claim the
+ // native profile menu. Idle frames must not reset ownership detection.
+ unsigned owner=1;
+ fake_pads[owner].buttons[SDL_GAMEPAD_BUTTON_SOUTH]=true;ConnectedFrames();
+ CHECK(SDL_GetGamepadID(input::g_pads[0])==owner+1);
+ fake_pads[owner].buttons[SDL_GAMEPAD_BUTTON_SOUTH]=false;ConnectedFrames();
  for(auto page:{darkwatch::GraphicsMenuRoute::Visual,darkwatch::GraphicsMenuRoute::Controls,darkwatch::GraphicsMenuRoute::Audio}){
   route.route=page;route.options=0x123400;route.page=0x123500;route.audio_available=route.controls_available=true;
   ConnectedFrames(8);CHECK(g_open&&!input::g_pc_active&&input::g_foreground);
   // Original host handler owns the pad callback and disables guest PC input.
-  owner^=1;fake_pads[owner].buttons[SDL_GAMEPAD_BUTTON_DPAD_DOWN]=true;ConnectedFrames(3);
+  owner^=1;fake_pads[owner].buttons[SDL_GAMEPAD_BUTTON_DPAD_DOWN]=true;ConnectedFrames(2);
   CHECK(SDL_GetGamepadID(input::g_pads[0])==owner+1);
-  CHECK(g_pad==2&&ImGui::IsKeyDown(ImGuiKey_GamepadDpadDown));
+  // PadNavigation queues one step for the next ImGui frame, then waits for the repeat delay.
+  CHECK(g_pad==2&&ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown,false));
+  ConnectedFrames(1);CHECK(g_pad==2&&!ImGui::IsKeyDown(ImGuiKey_GamepadDpadDown));
   CHECK(!input::GetPointerSnapshot().enabled&&!input::g_pc_active);
   fake_pads[owner].buttons[SDL_GAMEPAD_BUTTON_DPAD_DOWN]=false;ConnectedFrames();
   CHECK(!g_pad&&!ImGui::IsKeyDown(ImGuiKey_GamepadDpadDown));

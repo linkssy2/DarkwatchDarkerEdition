@@ -1951,6 +1951,100 @@ int main(){
 
 
 
+    def test_escape_cancels_only_dropdown(self):
+        setup = FIXTURE[:FIXTURE.index('int main(){')]
+        helpers = GAMEPAD_UI[:GAMEPAD_UI.index('int main(){')]
+        driver = r'''
+int main(){
+ ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;
+ io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard|ImGuiConfigFlags_NavEnableGamepad;
+ ImFontConfig font;font.SizePixels=22;g_body=io.Fonts->AddFontDefault(&font);g_title=g_body;
+ unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+ record_combo_text=false;io.AddMousePosEvent(-100,-100);
+ darkwatch::controls=darkwatch::ControlsDefaults();
+ for(unsigned port:{0u,1u}){
+  auto key=[&](ImGuiKey k,unsigned frames=1){
+   io.AddKeyEvent(k,true);PadFrames(port,0,frames);io.AddKeyEvent(k,false);PadFrames(port);
+  };
+  OpenControls(port);Navigate(port,2,field_ids["##sight mode"]);
+  const bool initial=g_controls_draft.sight_toggle[port];
+  key(ImGuiKey_Enter);CHECK(GImGui->OpenPopupStack.Size==1);
+  key(initial?ImGuiKey_UpArrow:ImGuiKey_DownArrow);
+  key(ImGuiKey_Escape,45);
+  CHECK(g_open&&!g_leave&&GImGui->OpenPopupStack.empty());
+  CHECK(g_controls_draft.sight_toggle[port]==initial&&GImGui->NavId==field_ids["##sight mode"]);
+  key(ImGuiKey_Enter);key(initial?ImGuiKey_UpArrow:ImGuiKey_DownArrow);key(ImGuiKey_Enter);
+  CHECK(g_controls_draft.sight_toggle[port]!=initial);
+  key(ImGuiKey_Enter);CHECK(GImGui->OpenPopupStack.Size==1);
+  key(ImGuiKey_Escape);CHECK(g_open&&!g_leave&&g_controls_draft.sight_toggle[port]!=initial);
+  key(ImGuiKey_Escape);CHECK(!g_open&&g_leave);
+  HidePage();
+ }
+ route={darkwatch::GraphicsMenuRoute::Visual,0x123400,0x123500,true,false};PadFrames(0,0,5);
+ PadTap(0,16);CHECK(GImGui->OpenPopupStack.Size==1);
+ io.AddKeyEvent(ImGuiKey_Escape,true);Frame();
+ CHECK(g_open&&!g_leave&&GImGui->OpenPopupStack.empty());
+ io.AddKeyEvent(ImGuiKey_Escape,false);Frame();
+ io.AddKeyEvent(ImGuiKey_Escape,true);Frame();CHECK(!g_open&&g_leave);
+ ImGui::DestroyContext();
+}
+'''
+        ran = self.run_fixture(setup + helpers + driver)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_controller_dropdown_with_guide_notifications(self):
+        # Production draws notifications after settings even with the Guide closed.
+        # Include both input producers, since isolated PadTap tests miss duplicate edges.
+        notifications = (ROOT / 'xbexbe/src/common/online_notifications.cpp').read_text(encoding='utf-8')
+        start = notifications.index('static void GuidePadNavigation(')
+        guide = notifications[start:notifications.index('void DarkwatchOnlineNotificationsDraw()', start)]
+        setup = FIXTURE[:FIXTURE.index('int main(){')]
+        setup = setup.replace('static void Frame(float', r'''
+namespace input {Pad Poll(int,bool){CHECK(false);return {};}}
+static int activations;
+''' + guide + 'static void Frame(float').replace('DarkwatchGraphicsUi(fixture_fps);ImGui::Render();',
+            '''DarkwatchGraphicsUi(fixture_fps);GuidePadNavigation(false);
+               activations+=ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown,false);ImGui::Render();''')
+        helpers = GAMEPAD_UI[:GAMEPAD_UI.index('int main(){')]
+        driver = r'''
+int main(){
+ ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;
+ io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard|ImGuiConfigFlags_NavEnableGamepad;
+ ImFontConfig font;font.SizePixels=22;g_body=io.Fonts->AddFontDefault(&font);g_title=g_body;
+ unsigned char* pixels;int w,h;io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+ record_combo_text=false;io.AddMousePosEvent(-100,-100);
+ darkwatch::controls=darkwatch::ControlsDefaults();
+ for(const char* field:{"##sight mode","##walk mode","##aim assistance","##vibration"}){
+  OpenControls(0);Navigate(0,2,field_ids[field]);
+  for(unsigned duration:{1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,12u,15u}){
+   activations=0;PadFrames(0,16,duration);PadFrames(0,0,duration+8);
+   CHECK(activations==1&&GImGui->OpenPopupStack.Size==1);
+   PadFrames(0,32,6);PadFrames(0);
+   CHECK(g_open&&!g_leave&&GImGui->OpenPopupStack.empty()&&GImGui->NavId==field_ids[field]);
+  }
+  HidePage();
+ }
+ for(unsigned port:{0u,1u}){
+  OpenControls(port);Navigate(port,2,field_ids["##sight mode"]);
+  const bool initial=g_controls_draft.sight_toggle[port];
+  PadFrames(port,16,6);PadFrames(port);PadTap(port,initial?1:2);
+  PadFrames(port,16,6);PadFrames(port);
+  CHECK(GImGui->OpenPopupStack.empty()&&g_controls_draft.sight_toggle[port]!=initial);
+  PadTap(port,16);PadTap(port,initial?2:1);PadTap(port,32);
+  CHECK(g_controls_draft.sight_toggle[port]!=initial&&g_open&&!g_leave);
+  // Closing the Guide while A is still held cannot reactivate this row.
+  DarkwatchGraphicsReleasePad();activations=0;PadFrames(port,16,6);PadFrames(port);
+  CHECK(activations==0&&GImGui->OpenPopupStack.empty());
+  PadTap(port,16);CHECK(activations==1&&GImGui->OpenPopupStack.Size==1);
+  PadTap(port,32);HidePage();
+ }
+ std::puts("PASS 48 controller holds, P1/P2 commit, cancel, handoff and fresh reactivation");
+ ImGui::DestroyContext();
+}
+'''
+        ran = self.run_fixture(setup + helpers + driver)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
     def test_controller_fov_and_held_navigation(self):
         helpers = GAMEPAD_UI[:GAMEPAD_UI.index("int main(){")] + PLAYER_VIEW_UI[:PLAYER_VIEW_UI.index("int main(){")]
         driver = r'''

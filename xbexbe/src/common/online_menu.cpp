@@ -2,6 +2,7 @@
 #if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
 #include "online_system_link.h"
 #include "online_native_setup.h"
+#include "online_guide/xbe_online_guide_input.h"
 #include "character_selection.h"
 #include "character_runtime.h"
 #include "graphics_view.h"
@@ -20,6 +21,10 @@ void DarkwatchOnlineMenuDraw() {
     using namespace darkwatch::system_link;
     static unsigned selected=0,held=0;
     static bool released=false,live=false;
+    static uint64_t guide_epoch=0;
+    // The lobby polls directly. Wait for the Guide's closing button to lift.
+    const auto epoch=trial_online_guide_epoch.load();
+    if(epoch!=guide_epoch){guide_epoch=epoch;released=false;held=0;}
     if(TakeOpen()){selected=0;held=0;released=false;live=false;}
     if(auto completed=darkwatch::native_setup::TakeCompleted()){
         if(*completed)DarkwatchOnlineHost();else Start(1,MenuMode());

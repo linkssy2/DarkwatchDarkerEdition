@@ -219,8 +219,8 @@ class GuideDialog {
         if(entry_||picture_import_)return;
         if(trial_online_guide_back.exchange(false)){Back();return;}
         if(screen_==Screen::kGuide){
-            if(ImGui::IsKeyPressed(ImGuiKey_Q)||ImGui::IsKeyPressed(ImGuiKey_PageUp)||ImGui::IsKeyPressed(ImGuiKey_GamepadL1)){Switch(-1);return;}
-            if(ImGui::IsKeyPressed(ImGuiKey_E)||ImGui::IsKeyPressed(ImGuiKey_PageDown)||ImGui::IsKeyPressed(ImGuiKey_GamepadR1)){Switch(1);return;}
+            if(ImGui::IsKeyPressed(ImGuiKey_Q)||ImGui::IsKeyPressed(ImGuiKey_PageUp)||ImGui::IsKeyPressed(ImGuiKey_GamepadL1,false)){Switch(-1);return;}
+            if(ImGui::IsKeyPressed(ImGuiKey_E)||ImGui::IsKeyPressed(ImGuiKey_PageDown)||ImGui::IsKeyPressed(ImGuiKey_GamepadR1,false)){Switch(1);return;}
             for(const auto& [b,rect]:blade_hits_)if(ImGui::IsMouseClicked(0)&&ImGui::IsMouseHoveringRect(rect.first,rect.second,false)){Switch(b-blade_);return;}
         }
         auto& page=Current();const int count=int(list_.rows.size());
@@ -235,7 +235,7 @@ class GuideDialog {
         if(grid&&down&&page.selected>=6)direction=9-page.selected;
         if(grid&&up&&page.selected==9)direction=-3;
         if(direction){for(int i=page.selected+direction;i>=0&&i<count;i+=direction)if(list_.rows[i].Selectable()){page.selected=i;page.free_scroll=false;break;}}
-        bool activate=ImGui::IsKeyPressed(ImGuiKey_Enter)||ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown);
+        bool activate=ImGui::IsKeyPressed(ImGuiKey_Enter)||ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown,false);
         if(ImGui::GetIO().MouseWheel){HoldScroll(page);page.scroll_goal-=ImGui::GetIO().MouseWheel*ui::Px(56);}
         for(size_t i=0;i<list_.row_hits.size()&&i<list_.rows.size();++i){
             const auto& r=list_.row_hits[i];
@@ -244,7 +244,7 @@ class GuideDialog {
                 activate|=ImGui::IsMouseClicked(0);
             }
         }
-        if(ImGui::IsMouseClicked(1)||ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight)){Back();return;}
+        if(ImGui::IsMouseClicked(1)||ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight,false)){Back();return;}
         if(activate&&page.selected>=0&&page.selected<count){const Row selected=list_.rows[page.selected];if(!selected.disabled&&selected.activate)selected.activate();}
     }
     void TextEntry(){
