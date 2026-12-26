@@ -11,10 +11,12 @@
         {
           "type": "file",
           "extensions": [
-            "iso"
+            "iso",
+            "xiso"
           ]
         }
-      ]
+      ],
+      "check": { "xdvdfs": "default.xbe" }
     },
     {
       "id": "hd_textures",
@@ -27,6 +29,15 @@
       ]
     }
   ],
+  "system": {
+    "windows": { "version": "10.0.18362", "graphics": { "d3d12": "11_0" } },
+    "minimum": {
+      "os": "Windows 10 version 1903 or newer, or Windows 11 (x64)",
+      "cpu": "An x86-64-v2 CPU (including SSE4.2 and POPCNT)",
+      "gpu": "A Direct3D 12-capable GPU with feature level 11_0",
+      "storage": "At least 6 GB free per import, plus space for saves and shader cache"
+    }
+  },
   "start": {
     "program": [
       "payload/python/python.exe",
@@ -38,7 +49,8 @@
       "-B",
       "{install}/recomplauncher.py",
       "--play"
-    ]
+    ],
+    "opens": "game"
   },
   "prepare": {
     "program": [
@@ -152,6 +164,11 @@
     }
   ],
   "folders": {
+    "logs": [
+      {
+        "path": "{data}/GameData/versions/00000000000000000000000000000066/logs"
+      }
+    ],
     "game": [
       {
         "path": "{data}/GameData"
