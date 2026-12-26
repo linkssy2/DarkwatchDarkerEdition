@@ -7,6 +7,7 @@
 #include <png.h>
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <vector>
 #include "common/online_guide/rexliveless/fonts.inc"
@@ -51,7 +52,8 @@ struct Job {
         process = SDL_CreateProcessWithProperties(props);
         SDL_DestroyProperties(props);
         playing = options.front() == "--play";
-        preparing = options.front() == "--prepare";
+        preparing = options.front() == "--prepare" || options.front() == "--verify" ||
+                    options.front() == "--use-install" || options.front() == "--copy-install";
         progress = 0;
         pending.clear();
         error = !process;
@@ -90,17 +92,36 @@ struct Job {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 4) return 2;
+    if (argc != 6) return 2;
     const std::string base = argv[1], script = base + "/Darkwatch.sh";
-    bool ready = std::string(argv[2]) == "ready", fresh = std::string(argv[2]) == "new";
-    bool expanded = std::string(argv[3]) == "enhanced", configure = !ready, skip = false;
-    enum class Picker { None, Game, Previous, Russian };
+    const std::string defaultDir = argv[3], state = argv[4];
+    std::string installDir = argv[2], destination = installDir;
+    bool ready = state == "ready", fresh = state == "new";
+    bool expanded = std::string(argv[5]) == "enhanced", configure = !ready, skip = false;
+    bool storage = state == "storage-error", unavailable = storage, newLocation = false;
+    enum class Picker { None, Game, Previous, Russian, Storage };
     Picker picker = Picker::None;
     bool running = true, migrating = false;
     Job job;
     auto installRussian = [&](const char* file) { job.Start(script, {std::string("--install-russian=") + file}); };
     std::string path, previous;
-    if (!fresh && !ready) job.status = "Choose the original game files to repair this installation.";
+    if (state == "repair") job.status = "Choose the original game files to repair this installation.";
+    auto chooseStorage = [&] {
+        storage = true;
+        destination = installDir;
+        job.status.clear();
+    };
+    auto selectFolder = [&](const char* folder) {
+        std::filesystem::path dir(folder);
+        dir = dir.lexically_normal();
+        if (!dir.has_filename()) dir = dir.parent_path();
+        std::error_code ec;
+        if (dir.filename() != "darkwatch-darker-edition" &&
+            !std::filesystem::exists(dir / "native-linux-ready.json", ec))
+            dir /= "darkwatch-darker-edition";
+        destination = dir.string();
+        job.status.clear();
+    };
     SDL_Window* window{};
     SDL_Renderer* renderer{};
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) ||
@@ -132,12 +153,14 @@ int main(int argc, char** argv) {
     style.Colors[ImGuiCol_FrameBg] = ImColor(24, 27, 32);
     style.Colors[ImGuiCol_FrameBgHovered] = ImColor(58, 35, 41);
     style.Colors[ImGuiCol_PlotHistogram] = ImColor(154, 42, 50);
+    if (state == "verify") job.Start(script, {"--verify"});
     while (running) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             ImGui_ImplSDL3_ProcessEvent(&event);
             if (event.type == SDL_EVENT_QUIT && !job.process && picker == Picker::None) running = false;
             if (event.type == SDL_EVENT_DROP_FILE && !job.process && picker == Picker::None && event.drop.data) {
+                if (storage) { selectFolder(event.drop.data); continue; }
                 const char* ext = SDL_strrchr(event.drop.data, '.');
                 if (!configure && ext && (!SDL_strcasecmp(ext, ".zip") || !SDL_strcasecmp(ext, ".bin"))) {
                     installRussian(event.drop.data);
@@ -155,7 +178,8 @@ int main(int argc, char** argv) {
                         ? "File picker unavailable. Drop the Russian ZIP or language_text.bin here."
                         : "Enter a path or drag the file here.";
                 } else if (file && *file) {
-                    if (picker == Picker::Russian) installRussian(file);
+                    if (picker == Picker::Storage) selectFolder(file);
+                    else if (picker == Picker::Russian) installRussian(file);
                     else (picker == Picker::Previous ? previous : path) = file;
                 }
                 picker = Picker::None;
@@ -167,7 +191,11 @@ int main(int argc, char** argv) {
                 if (!job.error) break;
                 SDL_ShowWindow(window);
             }
-            if (job.preparing && !job.error) { ready = true; fresh = configure = migrating = false; }
+            if (job.preparing && !job.error) {
+                if (storage) installDir = destination;
+                ready = true;
+                fresh = configure = migrating = storage = unavailable = newLocation = false;
+            }
         }
         if (job.process && job.playing) { SDL_Delay(150); continue; }
         ImGui_ImplSDLRenderer3_NewFrame();
@@ -196,14 +224,59 @@ int main(int argc, char** argv) {
         ImGui::Spacing();
         ImGui::BeginDisabled(picker != Picker::None || job.process);
         float half = (width - 10) / 2;
-        if (configure) {
+        if (job.process && job.preparing) {
+            ImGui::TextUnformatted("Game and save location");
+            ImGui::TextWrapped("%s", (storage ? destination : installDir).c_str());
+            ImGui::Spacing();
+            ImGui::TextWrapped("Keep the drive connected until setup finishes.");
+        } else if (storage) {
+            ImGui::TextUnformatted("Install location");
+            if (unavailable)
+                ImGui::TextWrapped("Storage unavailable. Reconnect the drive and use the existing game, or choose another folder.");
+            else
+                ImGui::TextWrapped("Browse or drop a folder to set the game and save location. You can also edit the full path below.");
+            ImGui::SetNextItemWidth(-1);
+            ImGui::InputTextWithHint("##destination", "Full path to the game data folder", &destination,
+                                     ImGuiInputTextFlags_ElideLeft);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", destination.c_str());
+            if (ImGui::Button("Browse", {half, 35})) {
+                picker = Picker::Storage;
+                SDL_ShowOpenFolderDialog(Selected, nullptr, window, nullptr, false);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Default", {half, 35})) destination = defaultDir;
+            ImGui::TextWrapped(ready ? "Copy to an empty folder and keep the original, or select a game you already moved."
+                                     : "Choose an empty folder for a new install or select a prepared game to use it in place.");
+            ImGui::BeginDisabled(destination.empty());
+            ImGui::PushStyleColor(ImGuiCol_Button, ImU32(ImColor(106, 29, 37)));
+            if (ready) {
+                if (ImGui::Button("Copy game and saves", {width, 38}))
+                    job.Start(script, {"--copy-install", destination, "--copy-source=" + installDir});
+            } else if (ImGui::Button("Use for new install", {width, 38})) {
+                installDir = destination;
+                storage = unavailable = false;
+                fresh = newLocation = true;
+                job.status.clear();
+            }
+            ImGui::PopStyleColor();
+            if (ImGui::Button("Use existing game", {half, 35}))
+                job.Start(script, {"--use-install", destination});
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button(unavailable ? "Close" : "Back", {half, 35})) {
+                if (unavailable) running = false;
+                storage = false;
+                job.status.clear();
+            }
+        } else if (configure) {
             if (migrating) {
-                if (ImGui::Button("Choose previous installation folder", {width, 35})) {
+                if (ImGui::Button("Previous install", {176, 35})) {
                     picker = Picker::Previous;
                     SDL_ShowOpenFolderDialog(Selected, nullptr, window, nullptr, false);
                 }
+                ImGui::SameLine();
                 ImGui::SetNextItemWidth(-1);
-                ImGui::InputTextWithHint("##old", "Previous Darkwatch or GameData folder", &previous);
+                ImGui::InputTextWithHint("##old", "Darkwatch or GameData folder", &previous, ImGuiInputTextFlags_ElideLeft);
                 ImGui::TextWrapped("Close the old game first. Add a disc or extracted files below only if you played directly from the ISO.");
             } else ImGui::TextUnformatted("Select your original Xbox game");
             if (ImGui::Button("Disc image", {half, 40})) {
@@ -222,10 +295,18 @@ int main(int argc, char** argv) {
                 ImGui::Checkbox("Expanded characters, models and animations", &expanded);
                 ImGui::TextDisabled("Fresh installs only. Adds approximately 2.8 GiB.");
             } else if (!migrating) ImGui::TextDisabled("Using your existing character selection.");
+            if (!ready) {
+                if (ImGui::Button("Install location", {176, 35})) chooseStorage();
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(-1);
+                ImGui::InputText("##install", &installDir, ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_ElideLeft);
+                if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) ImGui::SetTooltip("%s", installDir.c_str());
+            }
             ImGui::BeginDisabled(migrating ? previous.empty() : path.empty());
             ImGui::PushStyleColor(ImGuiCol_Button, ImU32(ImColor(106, 29, 37)));
             if (ImGui::Button(migrating ? "COPY GAME AND SAVES" : "PREPARE GAME", {width, 43})) {
                 std::vector<std::string> args{"--prepare"};
+                if (newLocation) args.push_back("--install-dir=" + installDir);
                 if (!path.empty()) args.push_back("--game=" + path);
                 if (migrating) args.push_back("--migrate-from=" + previous);
                 else if (expanded) args.push_back("--enhanced");
@@ -262,7 +343,9 @@ int main(int argc, char** argv) {
                 picker = Picker::Russian;
                 SDL_ShowOpenFileDialog(Selected, nullptr, window, filters, 1, nullptr, false);
             }
-            if (ImGui::Button("Verify or repair game files", {width, 35})) configure = true;
+            if (ImGui::Button("Install location", {half, 35})) chooseStorage();
+            ImGui::SameLine();
+            if (ImGui::Button("Verify or repair", {half, 35})) configure = true;
         }
         ImGui::EndDisabled();
         if (job.process) ImGui::ProgressBar(job.progress, {width, 12}, "");

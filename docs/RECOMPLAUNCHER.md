@@ -17,8 +17,12 @@ RecompLauncher owns updates for managed installations. Update the existing libra
 
 The managed version directory is `{data}/GameData/versions/00000000000000000000000000000066`. Both manifests register the `hdd` directory and `darkwatch_xbe_settings.toml` for backups. The settings editor exposes VSync, HD HUD and frame limit. Additional graphics and control settings are available in the game.
 
+The **Install location** option belongs to the standalone Linux launcher.
+For managed copies, set storage in RecompLauncher. The native launcher ignores
+the standalone preference on managed launches.
+
 The 0.9.0 Linux Proton package and the new AppImage use different layouts. A managed update keeps the same data directory. If you previously used the standalone Proton package, follow the [standalone migration instructions](../README.md#starting-on-linux) before setting up a new installation. Keep your old files until you've checked your saved profiles.
 
 ## Verification
 
-The Windows tests exercised the packaged manifest commands with a supported XISO and an unrelated Xbox image. On Linux, a private RecompLauncher feed exercised a clean installation and a managed upgrade from 0.9.0 through saved gameplay under WSL with software Vulkan.
+The 0.9.1 Windows tests exercised the packaged manifest commands with a supported XISO and an unrelated Xbox image. On Linux, a private RecompLauncher feed exercised a clean installation and a managed upgrade from 0.9.0 through saved gameplay under WSL with software Vulkan.

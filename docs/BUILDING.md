@@ -83,7 +83,7 @@ The public source is therefore not yet a one-command clean-machine packager.
 After provisioning and a successful release runtime build:
 
 ```powershell
-./scripts/build-launcher.ps1 -Output 'C:/build-output/Darkwatch-0.9.1'
+./scripts/build-launcher.ps1 -Output 'C:/build-output/Darkwatch-0.9.2'
 ```
 
 The output directory must not already exist. The script builds both launcher
@@ -94,7 +94,7 @@ when the player supplies their disc. Keep all package files together.
 
 ## Native Linux x86-64
 
-The 0.9.1 launcher, game and HD UI builder run natively. To reproduce this
+The 0.9.2 launcher, game and HD UI builder run natively. To reproduce this
 build, first complete the Windows runtime build above. Make its project tree
 available under Linux, including `game_files/`, the matching
 `build/xbexbe-release/build-manifest.json`, `xbexbe/generated/game/`, SDK
@@ -140,13 +140,27 @@ SHA-256 pins. Use a new destination directory for every run.
 ```sh
 python3 -B scripts/package_native_linux.py \
   --appimage-deps "$HOME/darkwatch-native/deps" \
-  --destination "$HOME/darkwatch-native/package-0.9.1"
+  --destination "$HOME/darkwatch-native/package-0.9.2"
 ```
 
 Verify `audit.json` against the resulting `Darkwatch-Linux-x64.AppImage`.
 The fallback tarball contains the same native files and `Darkwatch.sh`.
 The historical Proton wrapper in `launcher/linux/` is kept for reference.
 The native setup and migration code lives in `launcher/native_linux/`.
+Run the standalone launcher with no arguments to choose **Install location**.
+For terminal use, pass an absolute path to a dedicated game directory.
+These examples are independent alternatives. The first two need empty destinations.
+
+```sh
+./Darkwatch-Linux-x64.AppImage --prepare --game "/path/to/disc.iso" --install-dir "/path/to/new-game"
+./Darkwatch-Linux-x64.AppImage --copy-install "/path/to/empty-folder"
+./Darkwatch-Linux-x64.AppImage --use-install "/path/to/prepared-game"
+```
+
+Setup writes the standalone folder preference after a successful install, copy
+or verification. The launcher reads it from
+`$XDG_DATA_HOME/darkwatch-darker-edition-location.json`, normally under
+`~/.local/share`. RecompLauncher sets its own managed path.
 
 ## Tests
 
@@ -220,7 +234,7 @@ The maintained native address-key headers are included as metadata. Original
 native body/byte regression fixtures and private acceptance recordings remain
 excluded. Synthetic source tests do not establish live gameplay acceptance.
 
-Version 0.9.1 retains the original SDK pin for translation and adds a separate
+Version 0.9.2 retains the original SDK pin for translation and uses a separate
 Linux platform patch. Source checks cover the exported synthetic suite and
 native host fixtures. A clean-machine rebuild and a full campaign run require
 separate verification.
@@ -247,7 +261,7 @@ import to prepare that content. Existing installations preserve their choice;
 switching content profiles requires a separate fresh installation. Optional HD
 gameplay textures are separate from this choice.
 
-Version 0.9.1 original-only installations remain first-person and use original
+Version 0.9.2 original-only installations remain first-person and use original
 playable models and animations. Campaign/co-op skip the expanded character
 picker; versus retains the original Troopers. Enhanced preparation preserves
 the approved model/animation output hashes. Preparation workers keep resource

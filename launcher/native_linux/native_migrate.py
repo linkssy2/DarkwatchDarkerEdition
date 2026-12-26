@@ -1,4 +1,4 @@
-"""One-way import of a closed, standalone Darkwatch Proton installation."""
+"""Copy closed standalone Darkwatch installations without changing the source."""
 import hashlib
 import json
 import os
@@ -69,6 +69,53 @@ def _user_files(previous):
                 raise ValueError("Only regular save and settings files can be migrated.")
             files[path.relative_to(previous)] = intake.digest_file(path)
     return files
+
+
+def copy_install(root, source, files, setup):
+    """Copy native data on the destination volume and publish only a verified tree."""
+    if root.resolve().is_relative_to(source.resolve()) or any(root.iterdir()):
+        raise ValueError("Choose an empty folder outside your current installation.")
+    profile = setup.installed_profile(source, False)
+    setup.require_ready(source, files, profile, recheck=True)
+    saves = _user_files(source)
+
+    def propagate(error):
+        raise error
+
+    entries = []
+    total = 0
+    for folder, dirs, names in os.walk(source, onerror=propagate):
+        for name in dirs + names:
+            path = Path(folder) / name
+            if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                raise ValueError("Only regular game files and folders can be copied.")
+            entries.append(path)
+            if path.is_file():
+                total += path.stat().st_size
+    if shutil.disk_usage(root).free < total:
+        raise ValueError(f"Free at least {total / 2**30:.2f} GiB on the destination drive.")
+
+    with tempfile.TemporaryDirectory(dir=root.parent, prefix=".darkwatch-copy-") as work:
+        stage = Path(work) / "data"
+        stage.mkdir(mode=0o700)
+        copied = 0
+        for path in entries:
+            relative = path.relative_to(source)
+            src = intake.safe_destination(source, relative.as_posix())
+            dest = stage / relative
+            if src.is_dir():
+                dest.mkdir(mode=0o700)
+                continue
+            print(f"progress {copied / total:.3f} Copying game and saves", flush=True)
+            shutil.copy2(src, dest, follow_symlinks=False)
+            if dest.is_symlink() or dest.stat().st_size != src.stat().st_size:
+                raise ValueError("A file changed while copying. Close the game and try again.")
+            copied += dest.stat().st_size
+        setup.require_ready(stage, files, profile, recheck=True, verify_bytes=True)
+        if _user_files(stage) != saves or _user_files(source) != saves:
+            raise ValueError("Saved games or settings changed during the copy. Close the game and retry.")
+        stage.rename(root)
+    print("progress 1 Copied and verified game and saves", flush=True)
 
 
 def import_install(root, source, files, image, textures, setup):

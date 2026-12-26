@@ -1,3 +1,3 @@
-# Release 0.9.1
+# Release 0.9.2
 
-See [release notes](RELEASE-0.9.1.md). Online multiplayer remains experimental.
+See [release notes](RELEASE-0.9.2.md). Online multiplayer remains experimental.

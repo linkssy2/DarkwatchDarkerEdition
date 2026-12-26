@@ -21,7 +21,7 @@ from native_linux import payload
 PROGRAMS = ("Darkwatch.sh", "AppRun")
 GAME = ("darkwatch_xbe", "darkwatch_hd_ui_builder", "darkwatch_launcher")
 AUDIO = {"libFAudio.so.0": "libfaudio0", "libstb.so.0": "libstb0", "libSDL2-2.0.so.0": "libsdl2-2.0-0"}
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 ARCHIVE = f"Darkwatch-Darker-Edition-{VERSION}-Linux-x64.tar.gz"
 IMAGE = "Darkwatch-Linux-x64.AppImage"
 # AppImage/type2-runtime, continuous build fedfad51acc2860b2916a1eef32ba4a500ff31ef.
@@ -44,7 +44,7 @@ Darkwatch: Darker Edition adapted the text, filled missing dialogue,
 corrected inconsistent terms and translated the PC menus.
 This optional translation includes text only.
 """
-README = """Darkwatch Darker Edition | Native Linux 0.9.1
+README = """Darkwatch Darker Edition | Native Linux 0.9.2
 
 Online multiplayer is early and experimental. Player Two hits, enemy deaths,
 ragdolls, events and cutscenes can fall out of sync. Back up your saves.
@@ -74,6 +74,19 @@ HD gameplay textures, add --install-hd-textures "/path/to/textures.zip" (or
 point at the first .zip.001 part). Setup stores data in
 $XDG_DATA_HOME/darkwatch-darker-edition (default ~/.local/share/darkwatch-darker-edition)
 or in RecompLauncher's data folder.
+
+Steam Deck and removable storage
+
+Choose Install location in the standalone launcher, then Browse to the card.
+Check the full path shown. For a fresh game, choose Use for new install and
+prepare normally. From the Play screen, Copy game and saves copies your data
+to an empty folder and keeps the original as a backup. If you already moved
+the whole folder, choose Use existing game. An intact copy needs no ISO.
+The launcher remembers the folder after a successful setup or verification.
+Check your saves in the game before removing the old copy. If the card is
+missing, reconnect it and choose Use existing game. No symlink is needed.
+Leave the card mounted while playing. Moving the AppImage alone does not move
+the data. For a managed install, use RecompLauncher's library location.
 
 After preparation, start normally or skip the startup movies.
 

@@ -205,6 +205,279 @@ class NativeSetupTests(unittest.TestCase):
             self.prepare()
         self.assertEqual(outside.read_bytes(), b"sensitive")
 
+    @contextlib.contextmanager
+    def standalone(self):
+        (self.base / "supported-disc.json").write_text(json.dumps({"files": self.files}))
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.base)}, clear=True), \
+                patch.object(setup, "SUPPORT", self.base), patch.object(setup.content_profile, "prepare"), \
+                patch.object(setup, "prepare_artwork", lambda assets, stage, profile:
+                             (stage / setup.HD_UI).write_bytes(b"test artwork")), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as log:
+            yield log
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux launcher")
+    def test_install_location_fresh_relaunch_unplug_reconnect_and_managed_isolation(self):
+        card = self.base / "Deck SD"
+        card.mkdir()
+        target = card / "New game"
+        with self.standalone() as log:
+            self.assertEqual(setup.main(["--prepare", "--game", str(self.image), "--install-dir", str(target)]), 0)
+            self.assertFalse(setup.default_directory().exists())
+            self.assertEqual(setup.data_directory(), target)
+            self.image.unlink()
+            with patch.object(os, "execv", side_effect=SystemExit) as launch, patch.object(os, "chdir") as chdir:
+                with self.assertRaises(SystemExit):
+                    setup.main([])
+                self.assertEqual(launch.call_args.args[1][2:], [str(target), str(setup.default_directory()), "ready", "original"])
+                with self.assertRaises(SystemExit):
+                    setup.main(["--play"])
+                chdir.assert_called_once_with(target)
+                offline = card.rename(self.base / "removed")
+                self.assertEqual(setup.main(["--play"]), 1)
+                with self.assertRaises(SystemExit):
+                    setup.main([])
+                self.assertEqual(launch.call_args.args[1][2:5], [str(target), str(setup.default_directory()), "storage-error"])
+                self.assertFalse(card.exists())
+                self.assertFalse(setup.default_directory().exists())
+                offline.rename(card)
+            self.assertEqual(setup.main(["--use-install", str(target)]), 0)
+            with patch.dict(os.environ, {"RECOMPLAUNCHER_DATA": str(self.base / "Managed data")}):
+                self.assertEqual(setup.data_directory(), self.root)
+                self.assertEqual(setup.main(["--use-install", str(target)]), 1)
+                self.assertIn("RecompLauncher", log.getvalue())
+            self.assertEqual(setup.data_directory(), target)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux launcher")
+    def test_previous_install_import_keeps_enhanced_profile_in_selected_folder(self):
+        with self.standalone():
+            version = "a" * 32
+            old = self.base / "Proton" / "GameData"
+            previous = old / "versions" / version
+            (previous / "assets").mkdir(parents=True)
+            (previous / "assets/default.xbe").write_bytes(self.blob)
+            (previous / "hdd").mkdir()
+            (previous / "hdd/save").write_bytes(b"proton save")
+            (old / "active.json").write_text(json.dumps({"version": version}))
+            (previous / "install.json").write_text(json.dumps(dict(
+                schema_version=1, source_mode="extracted", content_profile="enhanced",
+                disc_sha256=setup.intake.digest_file(self.base / "supported-disc.json"))))
+            def artwork(assets, stage, profile):
+                (stage / setup.HD_UI).write_bytes(b"HD")
+                (stage / setup.character_preview.NAME).write_bytes(b"previews")
+            target = self.base / "SD install"
+            with patch.object(setup, "prepare_artwork", artwork):
+                self.assertEqual(setup.main(["--prepare", "--migrate-from", str(old), "--install-dir", str(target)]), 0)
+            self.assertEqual(setup.data_directory(), target)
+            setup.require_ready(target, self.files, "enhanced")
+            self.assertEqual((target / "hdd/save").read_bytes(), b"proton save")
+            self.assertFalse((target / "hdd/save").samefile(previous / "hdd/save"))
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux launcher")
+    def test_copy_preserves_saves_settings_and_addons_and_can_switch_back(self):
+        with self.standalone():
+            original = self.root = setup.default_directory()
+            original.mkdir()
+            self.prepare(self.image)
+            self.image.unlink()
+            extra = ("hdd/E/slot1", "hdd2/E/slot2", "darkwatch_xbe_settings.toml", "lang/ru.bin", ".hidden")
+            for name in extra:
+                (original / name).parent.mkdir(exist_ok=True, parents=True)
+                (original / name).write_bytes(name.encode())
+            card = self.base / "Deck SD"
+            self.assertEqual(setup.main(["--copy-install", str(card), "--copy-source", str(original)]), 0)
+            self.assertEqual(setup.data_directory(), card)
+            setup.require_ready(card, self.files, "original")
+            for name in extra:
+                for root in (original, card):
+                    self.assertEqual((root / name).read_bytes(), name.encode())
+            (card / extra[0]).write_bytes(b"new save")
+            self.assertEqual((original / extra[0]).read_bytes(), extra[0].encode())
+            self.assertEqual(setup.main(["--use-install", str(original)]), 0)
+            self.assertFalse(setup.location_file().exists())
+            self.assertEqual(setup.data_directory(), original)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux launcher and flock")
+    def test_location_errors_never_switch_or_overwrite(self):
+        with self.standalone() as log:
+            self.prepare(self.image)
+            self.assertEqual(setup.main(["--use-install", str(self.root)]), 0)
+            pointer = setup.location_file().read_bytes()
+            bad = self.base / "bad"
+            bad.mkdir()
+            old = bad / "keep"
+            old.write_bytes(b"keep")
+            empty = self.base / "empty"
+            empty.mkdir()
+            for dest in (empty, self.base / "unprepared"):
+                self.assertEqual(setup.main(["--use-install", str(dest)]), 1)
+                self.assertIn("No installed game here", log.getvalue())
+            self.assertFalse((self.base / "unprepared").exists())
+            for dest in (bad, self.root / "copy", Path("relative"), self.base / "missing" / "folder"):
+                self.assertEqual(setup.main(["--prepare", "--game", str(self.image), "--install-dir", str(dest)]), 1)
+                self.assertEqual(setup.main(["--copy-install", str(dest)]), 1)
+            self.assertEqual(setup.main(["--prepare", "--game", str(old), "--install-dir", str(empty)]), 1)
+            self.assertFalse(any(empty.iterdir()))
+            with setup.data_lock(self.root):
+                self.assertEqual(setup.main(["--copy-install", str(empty)]), 1)
+            with setup.data_lock(empty):
+                self.assertEqual(setup.main(["--copy-install", str(empty)]), 1)
+            with patch("shutil.disk_usage") as usage:
+                usage.return_value.free = 0
+                self.assertEqual(setup.main(["--copy-install", str(empty)]), 1)
+                self.assertIn("Free at least", log.getvalue())
+            with patch("shutil.copy2", side_effect=OSError("Write interrupted")):
+                self.assertEqual(setup.main(["--copy-install", str(empty)]), 1)
+                self.assertIn("Write interrupted", log.getvalue())
+            self.assertFalse(list(self.base.glob(".darkwatch-copy-*")))
+            (self.root / "bad-link").symlink_to(bad)
+            self.assertEqual(setup.main(["--copy-install", str(empty)]), 1)
+            self.assertFalse(any(empty.iterdir()))
+            self.assertEqual(old.read_bytes(), b"keep")
+            self.assertEqual(setup.location_file().read_bytes(), pointer)
+            self.assertEqual(setup.data_directory(), self.root)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux launcher")
+    def test_missing_or_unsafe_install_metadata_opens_location_recovery(self):
+        with self.standalone(), patch.object(os, "execv", side_effect=SystemExit) as show:
+            self.prepare(self.image)
+            self.assertEqual(setup.main(["--use-install", str(self.root)]), 0)
+            marker = self.root / setup.READY
+            saved = marker.rename(self.base / "marker")
+            marker.symlink_to(saved)
+            with self.assertRaises(SystemExit):
+                setup.main([])
+            self.assertEqual(show.call_args.args[1][-2], "storage-error")
+            marker.unlink()
+            (self.root / setup.PROFILE).unlink()
+            with self.assertRaises(SystemExit):
+                setup.main([])
+            self.assertEqual(show.call_args.args[1][-2], "storage-error")
+            self.assertFalse(setup.default_directory().exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux launcher")
+    def test_select_existing_checks_content_even_with_matching_metadata(self):
+        with self.standalone():
+            self.prepare(self.image)
+            assets = self.root / "assets"
+            file = assets / "default.xbe"
+            file.chmod(0o600)
+            file.write_bytes(b"x" * len(self.blob))
+            (self.root / setup.READY).write_text(json.dumps(dict(
+                content_profile="original", files=setup.receipt(assets, self.files))))
+            self.assertEqual(setup.main(["--use-install", str(self.root)]), 1)
+            self.assertFalse(setup.location_file().exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux symbolic links")
+    def test_moved_data_reverified_once_without_disc_or_reinstall(self):
+        self.prepare(self.image)
+        self.image.unlink()
+        (self.base / "supported-disc.json").write_text(json.dumps({"files": self.files}))
+        card = self.base / "microSD card" / "Darkwatch"
+        shutil.copytree(self.root, card)
+        save = card / "hdd/profile"
+        save.parent.mkdir()
+        save.write_bytes(b"save")
+        link = self.base / "darkwatch-darker-edition"
+        link.symlink_to(card.relative_to(self.base), target_is_directory=True)
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.base)}, clear=True), \
+                patch.object(setup, "SUPPORT", self.base), patch.object(os, "execv", side_effect=SystemExit) as launch, \
+                patch.object(setup.intake, "digest_file", wraps=setup.intake.digest_file) as digest, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(setup.data_directory(), card)
+            with self.assertRaises(SystemExit):
+                setup.main([])
+            self.assertEqual(launch.call_args.args[1][-2:], ["verify", "original"])
+            digest.assert_not_called()
+            self.assertEqual(setup.main(["--verify"]), 0)
+            digest.assert_called_once_with(card / "assets/default.xbe")
+            with self.assertRaises(SystemExit):
+                setup.main([])
+            self.assertEqual(launch.call_args.args[1][-2:], ["ready", "original"])
+            with patch.object(os, "chdir") as chdir, self.assertRaises(SystemExit):
+                setup.main(["--play"])
+            chdir.assert_called_once_with(card)
+            self.assertEqual(digest.call_count, 1)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(save.read_bytes(), b"save")
+        self.assertFalse(list(card.glob("preserved-*")))
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux symbolic links")
+    def test_moved_data_rejects_broken_root_and_internal_links(self):
+        link = self.base / "darkwatch-darker-edition"
+        missing = self.base / "removed card"
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.base)}, clear=True):
+            for bad in (missing, link, self.image):
+                link.symlink_to(bad)
+                with self.assertRaisesRegex(ValueError, "storage"):
+                    setup.data_directory()
+                with patch.object(setup, "SUPPORT", ROOT / "launcher"), \
+                        patch.object(os, "execv", side_effect=SystemExit) as show, \
+                        contextlib.redirect_stderr(io.StringIO()) as log, self.assertRaises(SystemExit):
+                    setup.main([])
+                self.assertIn(str(link), log.getvalue())
+                self.assertEqual(show.call_args.args[1][2:5], [str(link), str(link), "storage-error"])
+                link.unlink()
+            self.assertFalse(missing.exists())
+            self.prepare(self.image)
+            link.symlink_to(self.root)
+            outside = self.base / "unrelated"
+            outside.mkdir()
+            for name in ("hdd", "darkwatch_xbe_settings.toml"):
+                (self.root / name).symlink_to(outside)
+                with self.assertRaises(setup.intake.IntakeError):
+                    setup.require_ready(setup.data_directory(), self.files, "original")
+                (self.root / name).unlink()
+            (self.root / "assets").rename(outside / "files")
+            (self.root / "assets").symlink_to(outside / "files")
+            with self.assertRaises(setup.intake.IntakeError):
+                setup.require_ready(setup.data_directory(), self.files, "original")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux filesystem and launcher")
+    def test_direct_play_after_move_checks_bytes_and_holds_lock_through_alias(self):
+        import fcntl
+        self.prepare(self.image)
+        (self.base / "supported-disc.json").write_text(json.dumps({"files": self.files}))
+        base = self.base / "library"
+        card = self.base / "SD Card"
+        shutil.copytree(self.base / "Managed data", card)
+        base.symlink_to(card)
+        moved = card / setup.MANAGED
+        marker = moved / setup.READY
+        before = marker.read_bytes()
+        error = io.StringIO()
+        with patch.dict(os.environ, {"RECOMPLAUNCHER_DATA": str(base)}, clear=True), \
+                patch.object(setup, "SUPPORT", self.base), patch.object(os, "chdir") as chdir, \
+                patch.object(os, "execv", side_effect=SystemExit) as launch, \
+                contextlib.redirect_stderr(error), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(setup.data_directory(), moved)
+            fd = os.open(moved, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                self.assertEqual(setup.main(["--play"]), 1)
+                self.assertIn("Close the running", error.getvalue())
+            finally:
+                os.close(fd)
+            file = moved / "assets/default.xbe"
+            file.chmod(0o600)
+            file.write_bytes(b"x" * len(self.blob))
+            self.assertEqual(setup.main(["--play"]), 1)
+            self.assertEqual(marker.read_bytes(), before)
+            launch.assert_not_called()
+            file.write_bytes(self.blob)
+            def changed_during_check(path):
+                path.write_bytes(b"x" * len(self.blob))
+                return self.files[0]["sha256"]
+            with patch.object(setup.intake, "digest_file", changed_during_check):
+                self.assertEqual(setup.main(["--verify"]), 1)
+            self.assertIn("changed during verification", error.getvalue())
+            self.assertEqual(marker.read_bytes(), before)
+            file.write_bytes(self.blob)
+            with self.assertRaises(SystemExit):
+                setup.main(["--play"])
+            chdir.assert_called_once_with(moved)
+            self.assertNotEqual(marker.read_bytes(), before)
+            self.assertFalse(list(moved.glob(".verify-*")))
+
     @unittest.skipUnless(sys.platform == "linux", "Native launcher and flock")
     def test_desktop_uses_native_setup_and_managed_install_skips_it(self):
         support = self.base / "support"
@@ -218,7 +491,8 @@ class NativeSetupTests(unittest.TestCase):
                 self.assertRaises(SystemExit):
             setup.main([])
         launcher = setup.SUPPORT.parent / "game/darkwatch_launcher"
-        execute.assert_called_once_with(launcher, [str(launcher), str(setup.SUPPORT.parent), "new", "original"])
+        default = str(self.base / setup.DATA_NAME)
+        execute.assert_called_once_with(launcher, [str(launcher), str(setup.SUPPORT.parent), default, default, "new", "original"])
         with patch.object(setup, "play") as play, patch.dict(os.environ, {
                 "RECOMPLAUNCHER": "1", "RECOMPLAUNCHER_DATA": str(self.base / "Managed data")}):
             self.assertEqual(setup.main([]), 0)
