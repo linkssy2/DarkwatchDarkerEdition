@@ -7,12 +7,13 @@ import subprocess
 import tempfile
 import unittest
 
-from test_gpu_software_notifications import XBE_SHA256, xbe_bytes
+from local_disc import XBE_SHA256, xbe_bytes
 from test_xbexbe_io_apc import function
-from test_xbexbe_graphics_camera import ROOT, SDK
-from test_character_skin_palette import RANGES
+from local_disc import ROOT, SDK
+from local_disc import RANGES
 
 
+@unittest.skipUnless((ROOT / "game_files/default.xbe").is_file(), "Local disc extraction required")
 class ThirdPersonWeaponTests(unittest.TestCase):
     def test_native_palette_and_view_restoration(self):
         compiler = shutil.which('clang++')

@@ -5,10 +5,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from test_gpu_software_notifications import xbe_bytes
-from test_xbexbe_graphics_camera import ROOT, SDK
+from local_disc import xbe_bytes
+from local_disc import ROOT, SDK
 
 
+@unittest.skipUnless((ROOT / "game_files/default.xbe").is_file(), "Local disc extraction required")
 class BodyGeometryTests(unittest.TestCase):
     def test_scoped_draw_and_strip_winding(self):
         image=(ROOT/'game_files/default.xbe').read_bytes()

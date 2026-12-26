@@ -17,9 +17,9 @@ using Microsoft.Win32;
 #if !DIRECT_PLAY
 [assembly: AssemblyTitle("Darkwatch: Darker Edition")]
 [assembly: AssemblyProduct("Darkwatch: Darker Edition")]
-[assembly: AssemblyVersion("0.8.9.0")]
-[assembly: AssemblyFileVersion("0.8.9.0")]
-[assembly: AssemblyInformationalVersion("0.8.9")]
+[assembly: AssemblyVersion("0.9.0.0")]
+[assembly: AssemblyFileVersion("0.9.0.0")]
+[assembly: AssemblyInformationalVersion("0.9.0")]
 #endif
 
 namespace DarkwatchDarkerEdition
@@ -33,7 +33,7 @@ namespace DarkwatchDarkerEdition
         readonly string package = AppDomain.CurrentDomain.BaseDirectory;
         readonly string installRoot = SetupProcess.InstallRoot(AppDomain.CurrentDomain.BaseDirectory);
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
-        bool busy, installed, ready, updateAvailable, closing, cancelRequested, hdTexturesInstalled, spanishInstalled, spanishAudioInstalled, portugueseInstalled, frenchInstalled, germanInstalled, italianInstalled, updatingLanguage;
+        bool busy, installed, ready, updateAvailable, closing, cancelRequested, hdTexturesInstalled, spanishInstalled, spanishAudioInstalled, portugueseInstalled, russianInstalled, frenchInstalled, germanInstalled, italianInstalled, updatingLanguage;
         string language = "en", sourceMode = "extracted";
         bool diagnosticLogging, skipIntro;
         string cancelFile, gameDirectory, diagnosticsDirectory;
@@ -82,6 +82,11 @@ namespace DarkwatchDarkerEdition
                 case "Runtime changed during update; no installed files were changed.": return "El ejecutable cambió durante la actualización. No se modificó ningún archivo instalado.";
                 case "Checking the latest official release...": return "Comprobando la última versión oficial…";
                 case "Downloading the new release...": return "Descargando la nueva versión…";
+                case "Downloading the Russian translation...": return "Descargando la traducción al ruso…";
+                case "Could not download the Russian translation. Check your connection and try again.": return "No se pudo descargar la traducción al ruso. Comprueba tu conexión e inténtalo de nuevo.";
+                case "The Russian translation download failed verification. Try again.": return "La traducción al ruso no superó la verificación. Vuelve a descargarla.";
+                case "Installing Russian resources": return "Instalando los recursos en ruso";
+                case "Russian installed. Choose Русский before starting. Voices stay in English.": return "Ruso instalado. Elige Русский antes de iniciar el juego. Las voces siguen en inglés.";
                 case "Extracting the verified release...": return "Extrayendo la versión verificada…";
                 case "Verifying every new release file...": return "Verificando todos los archivos de la nueva versión…";
                 case "The new release is verified and ready to apply.": return "La nueva versión está verificada y lista para instalar.";
@@ -195,12 +200,14 @@ namespace DarkwatchDarkerEdition
                 discLanguages.PlacementTarget = Get<Button>("SpanishButton"); discLanguages.IsOpen = true;
             };
             Get<Button>("PortugueseButton").Click += async delegate { await Run("--install-portuguese", null); };
+            Get<Button>("RussianButton").Click += async delegate { await Run("--install-russian", null); };
             Get<ComboBox>("LanguageChoice").SelectionChanged += async delegate {
                 if (updatingLanguage || busy || !installed) return;
                 var selected = Get<ComboBox>("LanguageChoice").SelectedItem as ComboBoxItem;
                 string choice = selected == null ? null : selected.Tag as string;
-                if (choice == language || (choice != "en" && choice != "es" && choice != "pt-BR" && choice != "fr" && choice != "de" && choice != "it")) return;
+                if (choice == language || (choice != "en" && choice != "es" && choice != "pt-BR" && choice != "ru" && choice != "fr" && choice != "de" && choice != "it")) return;
                 if (choice == "es" && !spanishInstalled) { SetButtons(); return; }
+                if (choice == "ru" && !russianInstalled) { SetButtons(); return; }
                 if (choice == "pt-BR" && !portugueseInstalled) { SetButtons(); return; }
                 if ((choice == "fr" && !frenchInstalled) || (choice == "de" && !germanInstalled) || (choice == "it" && !italianInstalled)) { SetButtons(); return; }
                 await Run("--set-language", choice);
@@ -476,20 +483,27 @@ namespace DarkwatchDarkerEdition
                 ? Copy("REINSTALL PORTUGUESE TRANSLATION", "REINSTALAR TRADUCCIÓN AL PORTUGUÉS")
                 : Copy("INSTALL PORTUGUESE TRANSLATION", "INSTALAR TRADUCCIÓN AL PORTUGUÉS");
             Get<Button>("PortugueseButton").ToolTip = "Portuguese text and subtitles by HNNEWGAMES, adapted for Darker Edition. Optional Spanish voices require your European PS2 ISO; otherwise voices remain English.";
+            Get<Button>("RussianButton").IsEnabled = !busy && ready;
+            Get<Button>("RussianButton").Content = russianInstalled
+                ? Copy("DOWNLOAD AND REINSTALL RUSSIAN", "DESCARGAR Y REINSTALAR RUSO")
+                : Copy("DOWNLOAD AND INSTALL RUSSIAN", "DESCARGAR E INSTALAR RUSO");
+            Get<Button>("RussianButton").ToolTip = Copy("Download Russian text and subtitles from GitHub. Voices stay in English. Choose Русский after installation.", "Descarga textos y subtítulos en ruso desde GitHub. Las voces siguen en inglés. Elige Русский después de la instalación.");
             Get<ComboBox>("LanguageChoice").IsEnabled = !busy && installed;
             Get<ComboBoxItem>("SpanishChoice").IsEnabled = spanishInstalled;
             Get<ComboBoxItem>("PortugueseChoice").IsEnabled = portugueseInstalled;
             Get<ComboBoxItem>("FrenchChoice").IsEnabled = frenchInstalled;
             Get<ComboBoxItem>("GermanChoice").IsEnabled = germanInstalled;
             Get<ComboBoxItem>("ItalianChoice").IsEnabled = italianInstalled;
+            Get<ComboBoxItem>("RussianChoice").IsEnabled = russianInstalled;
             // Backend status refreshes must not start another language-change operation.
             updatingLanguage = true;
-            try { Get<ComboBox>("LanguageChoice").SelectedIndex = language == "es" ? 1 : language == "pt-BR" ? 2 : language == "fr" ? 3 : language == "de" ? 4 : language == "it" ? 5 : 0; }
+            try { Get<ComboBox>("LanguageChoice").SelectedIndex = language == "es" ? 1 : language == "pt-BR" ? 2 : language == "fr" ? 3 : language == "de" ? 4 : language == "it" ? 5 : language == "ru" ? 6 : 0; }
             finally { updatingLanguage = false; }
             Get<TextBlock>("LanguageStatus").Text = spanishInstalled
                 ? Copy("Game language · Spanish installed · Next launch", "Idioma del juego · Español instalado · Próximo inicio")
                 : Copy("Game language · Disc languages require your PS2 ISO", "Idioma del juego · Los idiomas del disco requieren tu ISO de PS2");
             if (language == "pt-BR") Get<TextBlock>("LanguageStatus").Text = "Português (Brasil) · HNNEWGAMES · " + (spanishAudioInstalled ? "Vozes em espanhol" : "Vozes em inglês; espanhol opcional com ISO de PS2");
+            else if (language == "ru") Get<TextBlock>("LanguageStatus").Text = "Русский · Текст и субтитры · Английская озвучка";
             else if (language == "fr" || language == "de" || language == "it") Get<TextBlock>("LanguageStatus").Text = (language == "fr" ? "Français" : language == "de" ? "Deutsch" : "Italiano") + " · Text, subtitles and voices · Next launch";
             System.Windows.Automation.AutomationProperties.SetName(Get<ComboBox>("LanguageChoice"), Copy("Game language", "Idioma del juego"));
             Get<ComboBox>("LanguageChoice").ToolTip = Copy("Choose an installed language, then start the game. Close the game before changing languages.", "Elige un idioma instalado e inicia el juego. Cierra el juego antes de cambiar de idioma.");
@@ -539,13 +553,14 @@ namespace DarkwatchDarkerEdition
             if (item.TryGetValue("hd_textures_installed", out value)) hdTexturesInstalled = Convert.ToBoolean(value);
             if (item.TryGetValue("spanish_installed", out value)) spanishInstalled = Convert.ToBoolean(value);
             if (item.TryGetValue("spanish_audio_installed", out value)) spanishAudioInstalled = Convert.ToBoolean(value);
+            if (item.TryGetValue("russian_installed", out value)) russianInstalled = Convert.ToBoolean(value);
             if (item.TryGetValue("portuguese_installed", out value)) portugueseInstalled = Convert.ToBoolean(value);
             if (item.TryGetValue("french_installed", out value)) frenchInstalled = Convert.ToBoolean(value);
             if (item.TryGetValue("german_installed", out value)) germanInstalled = Convert.ToBoolean(value);
             if (item.TryGetValue("italian_installed", out value)) italianInstalled = Convert.ToBoolean(value);
-            if (item.TryGetValue("language", out value)) language = Object.Equals(value, "es") ? "es" : Object.Equals(value, "pt-BR") ? "pt-BR" : Object.Equals(value, "fr") ? "fr" : Object.Equals(value, "de") ? "de" : Object.Equals(value, "it") ? "it" : "en";
+            if (item.TryGetValue("language", out value)) language = Object.Equals(value, "es") ? "es" : Object.Equals(value, "pt-BR") ? "pt-BR" : Object.Equals(value, "ru") ? "ru" : Object.Equals(value, "fr") ? "fr" : Object.Equals(value, "de") ? "de" : Object.Equals(value, "it") ? "it" : "en";
             if (item.TryGetValue("source_mode", out value)) sourceMode = Object.Equals(value, "iso") ? "iso" : "extracted";
-            if (!installed) { updateAvailable = false; hdTexturesInstalled = false; spanishInstalled = false; spanishAudioInstalled = false; portugueseInstalled = false; frenchInstalled = false; germanInstalled = false; italianInstalled = false; }
+            if (!installed) { updateAvailable = false; hdTexturesInstalled = false; spanishInstalled = false; spanishAudioInstalled = false; portugueseInstalled = false; russianInstalled = false; frenchInstalled = false; germanInstalled = false; italianInstalled = false; }
             if (item.TryGetValue("install_dir", out value)) gameDirectory = Convert.ToString(value);
             if (item.TryGetValue("message", out value)) Get<TextBlock>("StatusText").Text = Localize(Convert.ToString(value), language);
             if (item.TryGetValue("percent", out value) && value != null) {
@@ -618,7 +633,7 @@ namespace DarkwatchDarkerEdition
             var previousInstallation = action == "--download-update" ? new Dictionary<string, object> {
                 { "installed", installed }, { "ready", ready }, { "update_available", updateAvailable },
                 { "hd_textures_installed", hdTexturesInstalled }, { "spanish_installed", spanishInstalled },
-                { "spanish_audio_installed", spanishAudioInstalled }, { "portuguese_installed", portugueseInstalled },
+                { "spanish_audio_installed", spanishAudioInstalled }, { "portuguese_installed", portugueseInstalled }, { "russian_installed", russianInstalled },
                 { "french_installed", frenchInstalled }, { "german_installed", germanInstalled }, { "italian_installed", italianInstalled },
                 { "language", language }, { "install_dir", gameDirectory }, { "source_mode", sourceMode }
             } : null;
@@ -629,6 +644,7 @@ namespace DarkwatchDarkerEdition
                 : action == "--download-update" ? Copy("Downloading and preparing the update…", "Descargando y preparando la actualización…")
                 : action == "--use-installation" ? Copy("Checking the selected installation…", "Comprobando la instalación seleccionada…")
                 : action == "--install-hd-textures" ? Copy("Checking your HD texture pack…", "Comprobando el paquete de texturas HD…")
+                : action == "--install-russian" ? Copy("Preparing to download the Russian translation…", "Preparando la descarga de la traducción al ruso…")
                 : action == "--install-spanish" || action == "--install-french" || action == "--install-german" || action == "--install-italian" ? Copy("Checking your PS2 disc…", "Comprobando tu disco de PS2…")
                 : action == "--set-language" ? Copy("Changing language…", "Cambiando el idioma…")
                 : Copy("Checking installation…", "Comprobando la instalación…");
@@ -692,9 +708,10 @@ namespace DarkwatchDarkerEdition
                 language = state == "spanish-source" ? "es" : "en";
                 state = "fresh";
             }
-            manageOpen = state == "manage" || state == "spanish-manage" || state == "portuguese-manage" || state == "french-manage" || state == "german-manage" || state == "italian-manage" || state == "fresh-manage";
+            manageOpen = state == "manage" || state == "spanish-manage" || state == "portuguese-manage" || state == "russian-manage" || state == "french-manage" || state == "german-manage" || state == "italian-manage" || state == "fresh-manage";
             if (state == "manage") state = "hd-installed";
             if (state == "spanish-manage") state = "spanish-ready";
+            if (state == "russian-manage") state = "russian-ready";
             if (state == "portuguese-manage") state = "portuguese-ready";
             if (state == "french-manage") state = "french-ready";
             if (state == "german-manage") state = "german-ready";
@@ -708,6 +725,7 @@ namespace DarkwatchDarkerEdition
                 state = state == "spanish-offline" ? "spanish-ready" : "ready";
             }
             if (state == "french-ready" || state == "german-ready" || state == "italian-ready") ApplyState(new Dictionary<string, object> { { "installed", true }, { "ready", true }, { "hd_textures_installed", true }, { "french_installed", true }, { "german_installed", true }, { "italian_installed", true }, { "language", state == "french-ready" ? "fr" : state == "german-ready" ? "de" : "it" }, { "message", "Disc language installed. Text, subtitles and voices are ready." }, { "percent", 100 } });
+            else if (state == "russian-ready") ApplyState(new Dictionary<string, object> { { "installed", true }, { "ready", true }, { "russian_installed", true }, { "language", "ru" }, { "message", "Russian text and subtitles installed. Voices stay in English." }, { "percent", 100 } });
             else if (state == "portuguese-ready") ApplyState(new Dictionary<string, object> { { "installed", true }, { "ready", true }, { "hd_textures_installed", true }, { "portuguese_installed", true }, { "spanish_installed", false }, { "spanish_audio_installed", false }, { "language", "pt-BR" }, { "message", "Tradução em português instalada. Pronto para jogar." }, { "percent", 100 } });
             else if (state == "spanish-ready") ApplyState(new Dictionary<string, object> { { "installed", true }, { "ready", true }, { "hd_textures_installed", true }, { "spanish_installed", true }, { "language", "es" }, { "message", "Instalación verificada. Todo listo para jugar." }, { "percent", 100 } });
             else if (state == "update" || state == "spanish-update") ApplyState(new Dictionary<string, object> { { "installed", true }, { "ready", false }, { "update_available", true }, { "language", state == "spanish-update" ? "es" : "en" }, { "message", "Update available. Choose Update Game; your installed data, saves and add-ons will be reused without the ISO." } });

@@ -26,6 +26,7 @@ class CursorOwnershipTests(unittest.TestCase):
         frame_end = backend.index("    // Update game controllers", frame_begin)
         fixture = (PREAMBLE + update + "\n" + FRAME_PREFIX + backend[frame_begin:frame_end] + "}\n" + BACKEND_MESSAGE
                    + "\nnamespace app {\n" + declarations + function(main, "void SyncInput(")
+                   + function(main, "[[noreturn]] void FailPreparation(")
                    + function(main, "LRESULT CALLBACK WndProc(") + function(main, "void SetMenuPointer(") + "}\n" + DRIVER.replace("CURSOR_CONFIG", flags))
         with tempfile.TemporaryDirectory(prefix="cursor-ownership-", dir=ROOT / "build") as temp:
             folder = Path(temp)

@@ -1,10 +1,13 @@
-"""Portuguese uses the real launcher transaction and never replaces disc data."""
+"""Bundled and downloaded translations use the launcher transaction without replacing disc data."""
+import http.client
+import io
 import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 import test_launcher_setup as fixture
+from test_release_download import Response
 
 setup = fixture.setup
 language_pack = fixture.language_pack
@@ -25,12 +28,25 @@ class PortugueseSetupTests(unittest.TestCase):
         self.fixture.setUp()
         f = self.fixture
         self.pt = {"language_text.bin": b"DWES0003 Portuguese context fixture"}
+        self.ru = {"language_text.bin": b"DWES0003 Russian context fixture"}
         self.es = {"language_text.bin": b"DWES0003 Spanish context fixture",
                    "assets/audioDlg.pck": b"verified Spanish dialogue fixture",
                    "assets/Movies1.pck": b"verified Spanish movie fixture"}
-        for locale, name, resources in (("pt-BR", "portuguese", self.pt), ("es", "ps2-spanish", self.es)):
+        self.archive = f.root / "Russian translation.zip"
+        f.voice_bundle(self.archive, self.ru)
+        self.body = self.archive.read_bytes()
+        self.url = ("https://github.com/linkssy2/DarkwatchDarkerEdition/releases/download/v0.9.0/"
+                    "Darkwatch-Darker-Edition-0.9.0-Russian-Translation.zip")
+        transport = patch("urllib.request.build_opener")
+        self.request = transport.start().return_value.open
+        self.addCleanup(transport.stop)
+        self.request.side_effect = lambda *args, **kwargs: Response(self.body, self.url)
+        for locale, name, resources in (("pt-BR", "portuguese", self.pt), ("ru", "russian", self.ru), ("es", "ps2-spanish", self.es)):
             catalog = dict(schema_version=1, language=locale, files={
                 path: dict(size=len(data), sha256=fixture.sha(data)) for path, data in resources.items()})
+            if locale == "ru":
+                catalog["download"] = dict(asset_url=self.url, asset_size=len(self.body),
+                                           asset_digest="sha256:" + fixture.sha(self.body))
             (f.payload / (name + "-catalog.json")).write_text(json.dumps(catalog), encoding="utf-8")
         f.voice_bundle(f.payload / "portuguese-text.zip", self.pt)
         f.repin()
@@ -44,6 +60,108 @@ class PortugueseSetupTests(unittest.TestCase):
         f.backend.install_portuguese()
         return f.backend.set_language("pt-BR")
 
+    def test_russian_standalone_install_select_update_and_repair(self):
+        f = self.fixture
+        self.assertNotIn("ru", language_pack.DISC_LANGUAGES)
+        with self.assertRaisesRegex(setup.SetupError, "Install the Russian translation"):
+            f.backend.set_language("ru")
+        self.request.assert_not_called()
+        self.assertFalse((f.payload / "russian-text.zip").exists())
+        installed = f.backend.install_russian()
+        self.assertEqual(self.request.call_args.args[0].full_url, self.url)
+        self.assertFalse(list(f.install.glob(".russian-download-*")))
+        self.assertTrue(installed["russian_installed"])
+        self.assertFalse(installed["spanish_audio_installed"])
+        self.assertEqual(installed["language"], "en")
+        self.assertEqual(f.backend.set_language("ru")["language"], "ru")
+        for folder in ("hdd", "hdd2"):
+            save = self.current / folder / "save.bin"
+            save.parent.mkdir(exist_ok=True)
+            save.write_bytes(folder.encode())
+        fresh = f.install_disc()
+        self.assertTrue(f.backend.text_valid(fresh, "ru"))
+        self.assertEqual(language_pack.selected(fresh), "ru")
+        self.assertFalse((fresh / "language/ru/assets").exists())
+        f.update_fixture(fresh)
+        self.assertTrue(f.backend.update()["ready"])
+        self.assertEqual(language_pack.selected(fresh), "ru")
+        self.assertTrue(f.backend.text_valid(fresh, "ru"))
+        self.assertTrue(f.backend.play()["ready"])
+        for folder in ("hdd", "hdd2"):
+            self.assertEqual((fresh / folder / "save.bin").read_bytes(), folder.encode())
+        self.assertEqual(f.backend.set_language("en")["language"], "en")
+        self.assertEqual(self.request.call_count, 1)
+
+    def test_russian_download_failure_keeps_selected_pack_and_allows_retry(self):
+        f = self.fixture
+        f.backend.install_russian()
+        f.backend.set_language("ru")
+        before = f.snapshot(f.install)
+        good = self.body
+        self.request.side_effect = [Response(good[:-1], self.url), Response(b"X" + good[1:], self.url),
+                                    http.client.IncompleteRead(b"partial"), Response(good, self.url)]
+        for message in ("failed verification", "failed verification", "Could not download"):
+            with self.assertRaisesRegex(setup.SetupError, message):
+                f.backend.install_russian()
+            self.assertEqual(f.snapshot(f.install), before)
+            self.assertFalse(list(f.install.glob(".russian-download-*")))
+        self.assertEqual(f.backend.install_russian()["language"], "ru")
+
+    def test_russian_cancellation_and_invalid_text_never_activate(self):
+        f = self.fixture
+        self.install()
+        before = f.snapshot(f.install)
+        token = f.root / "cancel"
+        f.backend.cancel_file = token
+        def cancel_download(event, message, **fields):
+            if "Downloading the Russian translation" in message and fields["percent"] == 65:
+                token.touch()
+        with patch.object(f.backend, "notify", side_effect=cancel_download), self.assertRaises(setup.Cancelled):
+            f.backend.install_russian()
+        token.unlink()
+        row = f.backend.text_catalogs["ru"].files["language_text.bin"]
+        with patch.dict(row, sha256="0" * 64), self.assertRaisesRegex(ValueError, "damaged or incompatible"):
+            f.backend.install_russian()
+        self.assertEqual(f.snapshot(f.install), before)
+        self.assertFalse(list(f.install.glob(".russian-download-*")))
+        self.assertFalse(list((self.current / "language").glob(".russian-stage-*")))
+        self.assertEqual(f.backend.install_russian()["language"], "pt-BR")
+
+    def test_native_russian_handoff_rechecks_zip_without_redownloading(self):
+        f = self.fixture
+        args = ["--package", str(f.package), "--install-root", str(f.install),
+                "--install-russian", "--russian-archive", str(self.archive)]
+        for data, code in ((self.body[:-1], 1), (b"X" + self.body[1:], 1), (self.body, 0)):
+            self.archive.write_bytes(data)
+            with patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(setup.main(args), code)
+            result = json.loads(output.getvalue().splitlines()[-1])
+            self.assertTrue(result["ready"])
+            self.assertEqual(result["russian_installed"], code == 0)
+            self.assertEqual(self.archive.read_bytes(), data)
+        self.request.assert_not_called()
+        self.assertTrue(f.backend.text_valid(self.current, "ru"))
+
+    def test_russian_damage_and_optional_spanish_are_independent(self):
+        f = self.fixture
+        self.install(spanish=True)
+        f.iso.unlink()
+        f.backend.install_russian()
+        f.backend.set_language("ru")
+        (self.current / "language/es/assets/Movies1.pck").write_bytes(b"bad")
+        self.assertTrue(f.backend.play()["ready"])
+        russian = self.current / "language/ru/language_text.bin"
+        russian.write_bytes(b"X" * russian.stat().st_size)
+        with self.assertRaisesRegex(setup.SetupError, "Russian translation needs repair"):
+            f.backend.play()
+        self.assertFalse(f.backend.status()["russian_installed"])
+        f.backend.install_russian()
+        self.assertTrue(f.backend.play()["ready"])
+        (self.current / "language/ru/assets").mkdir()
+        with self.assertRaisesRegex(setup.SetupError, "Russian translation needs repair"):
+            f.backend.play()
+        self.assertTrue(f.backend.portuguese_valid(self.current))
+
     def test_text_only_install_and_launch_without_ps2_or_retained_iso(self):
         f = self.fixture
         f.iso.unlink()
@@ -51,6 +169,7 @@ class PortugueseSetupTests(unittest.TestCase):
         settings.write_text('[controls]\nsensitivity = 1.7\n', encoding="utf-8")
         before = f.snapshot(self.current / "assets")
         result = self.install()
+        self.request.assert_not_called()
         self.assertEqual(result["language"], "pt-BR")
         self.assertTrue(result["portuguese_installed"])
         self.assertFalse(result["spanish_installed"])

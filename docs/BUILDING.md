@@ -51,7 +51,7 @@ XBE, and builds the development runtime. The release build uses a separate
 object/output directory and reuses those dependency source checkouts. Running
 `-Release` before the first build currently fails because those checkouts do not
 exist. `dependencies.lock.json` records the revisions retained from version 0.1
-for version 0.8.9; dependency tags in the SDK should resolve to those commits.
+for version 0.9.0; dependency tags in the SDK should resolve to those commits.
 
 `-Stage Recompile` regenerates title code without rebuilding the runtime.
 `-Stage Symbols` records a signature-scan comparison without replacing the
@@ -85,7 +85,7 @@ The public source is therefore not yet a one-command clean-machine packager.
 After provisioning and a successful release runtime build:
 
 ```powershell
-./scripts/build-launcher.ps1 -Output 'C:/build-output/Darkwatch-0.8.9'
+./scripts/build-launcher.ps1 -Output 'C:/build-output/Darkwatch-0.9.0'
 ```
 
 The output directory must not already exist. The script builds both launcher
@@ -94,7 +94,7 @@ enhancement PNGs, authored Cassidy/Tala hand repaints and edited branding, while
 original disc files, character archives and assembled packs are excluded. Import and shader preparation happen locally
 when the player supplies their disc. Keep all package files together.
 
-## Linux 0.8.9 compatibility package
+## Linux 0.9.0 compatibility package
 
 `launcher/linux/` provides the experimental Linux launcher for an already built
 Windows package. It runs the packaged import backend and game through the
@@ -106,7 +106,7 @@ After producing a verified Windows release directory, make the experimental
 archive without adding installed game data:
 
 ```powershell
-.venv/Scripts/python.exe tools/package_linux.py --windows-package 'C:/build-output/Darkwatch-0.8.9' --output 'C:/build-output/Darkwatch-0.8.9-Linux-Proton-Experimental.tar.gz' --audit 'C:/build-output/linux-package-audit.json'
+.venv/Scripts/python.exe tools/package_linux.py --windows-package 'C:/build-output/Darkwatch-0.9.0' --output 'C:/build-output/Darkwatch-0.9.0-Linux-Proton-Experimental.tar.gz' --audit 'C:/build-output/linux-package-audit.json'
 ```
 
 The packager copies the verified Windows allowlist under `windows/`, adds only
@@ -128,6 +128,8 @@ From a developer shell with the native compiler on `PATH`:
 ```
 
 The native tests need the first build's patched SDK and dependency checkouts.
+Optional camera tests also use the local disc extraction and regenerated
+functions. Install Python's capstone package for their disassembly checks.
 Some fixtures also use the standard VS2022 Build Tools installation path;
 adjust their compiler constant for a nonstandard installation. Missing tools
 may cause skips: a skipped test is not verification. Launcher fixtures compile
@@ -137,6 +139,35 @@ Private tests that contain original instruction windows, generated guest
 function bodies or captured shader data are deliberately omitted. The public
 suite does not establish full campaign fidelity, physical controller behavior,
 or complete shader coverage.
+
+## Russian text and subtitles
+
+Both player packages include `launcher/russian-catalog.json`. The launcher
+fetches the separate Russian translation when requested. To publish the text,
+attach the exact bytes of `launcher/russian-text.zip` under the asset name
+specified by the catalog. This ZIP stays in the developer source for rebuilds.
+When changing the translation, assign a new PACK_VERSION in the compiler.
+The catalog pins the URL, size and SHA-256 of the matching release asset.
+The game builds Cyrillic glyphs from the player's font artwork. English
+speech and text embedded in movies remain unchanged.
+
+Edit the 2,813 native text contexts in `tools/russian-translation.json`.
+Keep the opaque IDs, substitutions, line breaks and button tokens intact.
+Close a button token before punctuation, as in `^Melee^,`. The PC menu
+strings are in `xbexbe/src/common/language_russian.h`. The glyph mapping is
+in `russian_encoding.h` in that directory.
+
+To regenerate the pack from an unmodified local game extraction and verify
+the result, run these commands before building the launcher.
+
+```powershell
+.venv/Scripts/python.exe -B -X utf8 tools/prepare_ru_catalog.py game_files/packfile.pck
+.venv/Scripts/python.exe -B -X utf8 -m unittest discover -s tests -p test_russian_catalog.py -v
+```
+
+The native context check requires `game_files/packfile.pck`. The editable
+translation and ZIP parity check works without disc files.
+
 
 ## Character and optional texture content
 
@@ -158,7 +189,7 @@ The maintained native address-key headers are included as metadata. Original
 native body/byte regression fixtures and private acceptance recordings remain
 excluded. Synthetic source tests do not establish live gameplay acceptance.
 
-Version 0.8.9 retains the pinned SDK revision with an updated maintained patch.
+Version 0.9.0 retains the pinned SDK revision with an updated maintained patch.
 Source checks cover the exported synthetic suite and native host fixtures; they
 do not replace a clean-machine full rebuild or full-campaign testing. Live acceptance is recorded separately from these source checks.
 
@@ -184,7 +215,7 @@ import to prepare that content. Existing installations preserve their choice;
 switching content profiles requires a separate fresh installation. Optional HD
 gameplay textures are separate from this choice.
 
-Version 0.8.9 original-only installations remain first-person and use original
+Version 0.9.0 original-only installations remain first-person and use original
 playable models and animations. Campaign/co-op skip the expanded character
 picker; versus retains the original Troopers. Enhanced preparation preserves
 the approved model/animation output hashes. Preparation workers keep resource

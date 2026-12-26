@@ -93,7 +93,7 @@ index d3519d5..14fad21 100644
  extern const GameInfo kGame;
  
 diff --git a/runtime/app/game_files.cpp b/runtime/app/game_files.cpp
-index 25774ca..fe56979 100644
+index 25774ca..c9da0ed 100644
 --- a/runtime/app/game_files.cpp
 +++ b/runtime/app/game_files.cpp
 @@ -9,8 +9,13 @@
@@ -134,7 +134,25 @@ index 25774ca..fe56979 100644
  
  std::string Sha1(const std::vector<uint8_t>& data) {
      alignas(8) uint8_t ctx[128];
-@@ -59,9 +67,88 @@ bool ReadHostFile(const fs::path& path, std::vector<uint8_t>& out) {
+@@ -53,15 +61,103 @@ std::string Sha1(const std::vector<uint8_t>& data) {
+ }
+ 
+ bool ReadHostFile(const fs::path& path, std::vector<uint8_t>& out) {
+-    std::ifstream f(path, std::ios::binary);
+-    if (!f) return false;
+-    out.assign(std::istreambuf_iterator<char>(f), {});
++    // Check the open file as well as the caller's directory entry. Read the
++    // image in one block and publish it only after an exact, complete read.
++    std::ifstream f(path, std::ios::binary | std::ios::ate);
++    const std::streamoff size = f.tellg();
++    if (size <= 0 || size > (64u << 20)) return false;
++#ifdef XBE_RELEASE
++    if (uint64_t(size) != kImageSize) return false;
++#endif
++    std::vector<uint8_t> bytes(static_cast<size_t>(size));
++    f.seekg(0);
++    if (!f.read(reinterpret_cast<char*>(bytes.data()), size) || f.peek() != EOF || f.bad()) return false;
++    out = std::move(bytes);
      return true;
  }
  
@@ -223,7 +241,7 @@ index 25774ca..fe56979 100644
      fs::path assets = FindAssets();
      std::vector<fs::path> isos;
      std::error_code ec;
-@@ -110,6 +197,7 @@ bool FindGame(GameFiles& game) {
+@@ -110,6 +206,7 @@ bool FindGame(GameFiles& game) {
          if (consider(iso, std::move(xbe), std::move(disc))) return true;
      }
  
@@ -231,7 +249,7 @@ index 25774ca..fe56979 100644
      if (other_name.empty()) {
          MessageBoxW(nullptr, kGame.missing, kGame.short_title, MB_ICONERROR);
          return false;
-@@ -121,6 +209,7 @@ bool FindGame(GameFiles& game) {
+@@ -121,6 +218,7 @@ bool FindGame(GameFiles& game) {
      game = std::move(other);
      kernel::MountDisc(std::move(other_disc));
      return true;
@@ -240,7 +258,7 @@ index 25774ca..fe56979 100644
  
  }  // namespace app
 diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
-index 201bcaa..cfbf828 100644
+index 201bcaa..0aa3d8c 100644
 --- a/runtime/app/main.cpp
 +++ b/runtime/app/main.cpp
 @@ -10,8 +10,10 @@
@@ -254,7 +272,7 @@ index 201bcaa..cfbf828 100644
  #include <cwchar>
  #include <thread>
  
-@@ -32,12 +34,99 @@ namespace app {
+@@ -32,12 +34,105 @@ namespace app {
  namespace {
  
  HWND g_hwnd = nullptr;
@@ -332,6 +350,12 @@ index 201bcaa..cfbf828 100644
 +            LOGE("  candidate return [esp+%03X] %08X", i * 4, value);
 +    }
 +}
++
++// Fixed messages only. The launcher rolls back the staged logs on failure.
++[[noreturn]] void FailPreparation(const char* message) {
++    std::printf("{\"state\":\"error\",\"message\":\"%s\"}\n", message);
++    FinishPreparation(1);
++}
  
  // crash dump in CrashDumps beside the exe
  LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
@@ -355,7 +379,7 @@ index 201bcaa..cfbf828 100644
      // the dump holds no guest memory: the guest registers and return addresses go to the log
      if (kernel::Thread* t = kernel::Current(); e && t && t->ctx) {
          auto* r = e->ExceptionRecord;
-@@ -66,8 +155,10 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
+@@ -66,8 +161,10 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
      CloseHandle(f);
      logx::Flush();
      return EXCEPTION_CONTINUE_SEARCH;
@@ -366,7 +390,7 @@ index 201bcaa..cfbf828 100644
  void DumpThreads() {
      gpu::g_capture = true;
      for (auto& t : kernel::Threads())
-@@ -76,10 +167,13 @@ void DumpThreads() {
+@@ -76,10 +173,13 @@ void DumpThreads() {
              kernel::LogGuestStack(*t->ctx, 32);
          }
  }
@@ -381,12 +405,12 @@ index 201bcaa..cfbf828 100644
      HMONITOR mon = MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY);
      MONITORINFOEXW mi{};
      mi.cbSize = sizeof(mi);
-@@ -120,14 +214,89 @@ void ApplyNow() {
+@@ -120,14 +220,89 @@ void ApplyNow() {
  }
  
  LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 +    if (PreparingShaders()) {
-+        if (msg == WM_CLOSE || msg == WM_DESTROY) FinishPreparation(1);
++        if (msg == WM_CLOSE || msg == WM_DESTROY) FailPreparation("The shader setup window closed early.");
 +        if (msg == kOpenWindow || msg == kApplyDisplay || msg == kSyncInput) return 0;
 +        return DefWindowProcW(hwnd, msg, wp, lp);
 +    }
@@ -472,7 +496,7 @@ index 201bcaa..cfbf828 100644
              return 0;
          case WM_ACTIVATE:
              if (LOWORD(wp) == WA_INACTIVE) {
-@@ -141,7 +310,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+@@ -141,7 +316,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                      g_mode_changed = false;
                      ShowWindow(hwnd, SW_MINIMIZE);
                  }
@@ -481,7 +505,7 @@ index 201bcaa..cfbf828 100644
                         IsWindowVisible(hwnd) && !g_apply_posted) {
                  // once: restoring the window activates it again from inside the apply, and a second apply switched
                  // the mode back and forth, after which presents were not taken for a while (the game stood still
-@@ -188,36 +357,60 @@ int Instance() {
+@@ -188,36 +363,61 @@ int Instance() {
  }
  
  void* Window() { return g_hwnd; }
@@ -546,13 +570,14 @@ index 201bcaa..cfbf828 100644
      std::signal(SIGABRT, [](int) { app::WriteCrashDump(nullptr); });
 +    if (app::PreparingShaders()) {
 +        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-+        int state = app::kGame.prepare ? app::kGame.prepare() : -1;
++        if (!app::kGame.prepare) app::FailPreparation("This build does not support shader setup.");
++        int state = app::kGame.prepare();
 +        if (state != 1) return state == 0 ? 0 : 1;
 +    }
      timeBeginPeriod(1);
      SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
      // one log a session: a relaunch into another image carries on its predecessor's
-@@ -225,15 +418,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -225,15 +425,25 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      std::string log = app::kGame.log;
      if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
      logx::Init((app::ExeDir() / "logs").string(), log, relaunched);
@@ -570,7 +595,11 @@ index 201bcaa..cfbf828 100644
 +#endif
  
      app::GameFiles game;
-     if (!app::FindGame(game)) return 1;
+-    if (!app::FindGame(game)) return 1;
++    if (!app::FindGame(game)) {
++        if (app::PreparingShaders()) app::FailPreparation("Could not load or verify the original game files.");
++        return 1;
++    }
  
 -    bool splash = app::OpenSplash(), handover = app::StartHandover();
 +    bool splash = !app::PreparingShaders() && app::OpenSplash();
@@ -578,11 +607,14 @@ index 201bcaa..cfbf828 100644
  
      WNDCLASSEXW wc{sizeof(wc)};
      wc.style = CS_HREDRAW | CS_VREDRAW;
-@@ -245,10 +445,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -245,10 +455,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      RegisterClassExW(&wc);
      app::g_hwnd = CreateWindowExW(0, wc.lpszClassName, app::kGame.title, WS_POPUP, 0, 0, 1280, 720,
                                    nullptr, nullptr, inst, nullptr);
-+    if (!app::g_hwnd) return 1;
++    if (!app::g_hwnd) {
++        if (app::PreparingShaders()) app::FailPreparation("Could not create the hidden shader setup window.");
++        return 1;
++    }
      // behind a splash the window stays hidden until the game's first frame; handed over, it is set up hidden
      if (handover) {
          app::ApplyNow();
@@ -591,7 +623,7 @@ index 201bcaa..cfbf828 100644
          app::ApplyNow();
          ShowWindow(app::g_hwnd, SW_SHOW);
      }
-@@ -257,25 +458,41 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -257,25 +471,42 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      ImGui::CreateContext();
      ImGuiIO& io = ImGui::GetIO();
      io.IniFilename = nullptr;
@@ -616,14 +648,15 @@ index 201bcaa..cfbf828 100644
 +        auto parent = app::ExeDir() / "cache" / "shader-preparation-hdd";
 +        std::filesystem::create_directories(parent, ec);
 +        auto scratch = parent / (std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
-+        if (ec || !std::filesystem::create_directory(scratch, ec) || ec) return 1;
++        if (ec || !std::filesystem::create_directory(scratch, ec) || ec)
++            app::FailPreparation("Could not create temporary storage in the shader cache folder.");
 +        app::g_preparation_hdd = data = scratch;
 +    }
      if (app::Instance())
          SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
 -    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::ExeDir() / hdd).string())) {
 +    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), data.string())) {
-+        if (app::PreparingShaders()) app::FinishPreparation(1);
++        if (app::PreparingShaders()) app::FailPreparation("Could not boot the game for shader setup.");
          MessageBoxW(app::g_hwnd, L"The game failed to start, see the log in the logs folder.", app::kGame.short_title,
                      MB_ICONERROR);
          return 1;
@@ -634,7 +667,7 @@ index 201bcaa..cfbf828 100644
          TranslateMessage(&msg);
          DispatchMessageW(&msg);
      }
-+    if (app::PreparingShaders()) app::FinishPreparation(1);
++    if (app::PreparingShaders()) app::FailPreparation("The shader setup message loop ended early.");
      if (app::g_mode_changed) ChangeDisplaySettingsW(nullptr, 0);
      logx::Flush();
      kernel::Shutdown(0);
@@ -931,10 +964,10 @@ index 6daa1dd..99d5ec5 100644
  
  }  // namespace audio
 diff --git a/runtime/audio/xaudio2.cpp b/runtime/audio/xaudio2.cpp
-index bc0df7b..7672154 100644
+index bc0df7b..67b3a00 100644
 --- a/runtime/audio/xaudio2.cpp
 +++ b/runtime/audio/xaudio2.cpp
-@@ -6,8 +6,14 @@
+@@ -6,8 +6,15 @@
  #define NOMINMAX
  #endif
  #include <windows.h>
@@ -944,15 +977,32 @@ index bc0df7b..7672154 100644
 +#include <functiondiscoverykeys_devpkey.h>
  
 +#include <algorithm>
++#include <atomic>
 +#include <chrono>
 +#include <cmath>
  #include <thread>
  #include <vector>
  
-@@ -16,40 +22,150 @@
+@@ -16,41 +23,199 @@
  
  namespace audio {
  
+-void StartOutput(std::function<void(float*, uint32_t)> render) {
+-    std::thread([render] {
+-        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+-        IXAudio2* xa = nullptr;
+-        IXAudio2MasteringVoice* master = nullptr;
+-        IXAudio2SourceVoice* voice = nullptr;
+-        WAVEFORMATEX wf{};
+-        wf.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+-        wf.nChannels = 2;
+-        wf.nSamplesPerSec = kRate;
+-        wf.wBitsPerSample = 32;
+-        wf.nBlockAlign = 8;
+-        wf.nAvgBytesPerSec = kRate * 8;
+-        if (FAILED(XAudio2Create(&xa, 0, XAUDIO2_DEFAULT_PROCESSOR)) || FAILED(xa->CreateMasteringVoice(&master)) ||
+-            FAILED(xa->CreateSourceVoice(&voice, &wf))) {
+-            LOGE("audio: XAudio2 unavailable, no sound");
 +static void LogOutputDevice(IXAudio2MasteringVoice* master) {
 +    XAUDIO2_VOICE_DETAILS details{};
 +    master->GetVoiceDetails(&details);
@@ -974,149 +1024,197 @@ index bc0df7b..7672154 100644
 +    if (enumerator) enumerator->Release();
 +}
 +
- void StartOutput(std::function<void(float*, uint32_t)> render) {
-     std::thread([render] {
--        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-+        HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-         IXAudio2* xa = nullptr;
-         IXAudio2MasteringVoice* master = nullptr;
-         IXAudio2SourceVoice* voice = nullptr;
--        WAVEFORMATEX wf{};
--        wf.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
--        wf.nChannels = 2;
--        wf.nSamplesPerSec = kRate;
--        wf.wBitsPerSample = 32;
--        wf.nBlockAlign = 8;
--        wf.nAvgBytesPerSec = kRate * 8;
--        if (FAILED(XAudio2Create(&xa, 0, XAUDIO2_DEFAULT_PROCESSOR)) || FAILED(xa->CreateMasteringVoice(&master)) ||
--            FAILED(xa->CreateSourceVoice(&voice, &wf))) {
--            LOGE("audio: XAudio2 unavailable, no sound");
-+        auto stop = [&] {
-+            SetOutputChannels(2);
-+            if (voice) voice->DestroyVoice();  // release queued buffer references before their storage
-+            if (master) master->DestroyVoice();
-+            if (xa) xa->Release();
-+            if (SUCCEEDED(com)) CoUninitialize();
-+        };
-+        if (FAILED(XAudio2Create(&xa, 0, XAUDIO2_DEFAULT_PROCESSOR)) || FAILED(xa->CreateMasteringVoice(&master))) {
-+            LOGE("audio: XAudio2 unavailable; processed=%u submitted=0 played=0, clock stopped", SampleCounter());
-+            stop();
-+            return;
++// XAudio2 cannot resume a critical device failure. Rebuild the entire voice
++// chain on the mixer thread, never inside an engine callback.
++struct DeviceWatch : IXAudio2EngineCallback {
++    std::atomic<bool> lost{false};
++    void STDMETHODCALLTYPE OnProcessingPassStart() noexcept override {}
++    void STDMETHODCALLTYPE OnProcessingPassEnd() noexcept override {}
++    void STDMETHODCALLTYPE OnCriticalError(HRESULT) noexcept override { lost = true; }
++};
++
++static constexpr uint32_t kFrames = kRate / 100;
++
++static void PumpDevice(const std::function<void(float*, uint32_t)>& render, bool& report) {
++    DeviceWatch watch;
++    bool registered = false;
++    HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
++    IXAudio2* xa = nullptr;
++    IXAudio2MasteringVoice* master = nullptr;
++    IXAudio2SourceVoice* voice = nullptr;
++    auto stop = [&] {
++        SetOutputChannels(2);
++        if (voice) voice->DestroyVoice();  // release queued buffer references before their storage
++        if (master) master->DestroyVoice();
++        if (registered) xa->UnregisterForCallbacks(&watch);
++        if (xa) xa->Release();
++        if (SUCCEEDED(com)) CoUninitialize();
++        report = false;
++    };
++    HRESULT hr = XAudio2Create(&xa, 0, XAUDIO2_DEFAULT_PROCESSOR);
++    if (SUCCEEDED(hr) && xa) {
++        registered = SUCCEEDED(xa->RegisterForCallbacks(&watch));
++        hr = xa->CreateMasteringVoice(&master);
++    }
++    if (FAILED(hr) || !master || watch.lost) {
++        if (report) LOGE("audio: XAudio2 unavailable %08X; processed=%u submitted=0 played=0, retrying", unsigned(hr), SampleCounter());
++        stop();
++        return;
++    }
++    DWORD mask = 0;
++    const bool surround = SUCCEEDED(master->GetChannelMask(&mask)) && (mask & 0xF) == 0xF &&
++                          ((mask & 0x30) == 0x30 || (mask & 0x600) == 0x600);
++    // Keep side and back speakers distinct on a full 7.1 surround layout.
++    // Legacy 7.1 wide (0xFF) has extra front speakers instead and stays 5.1.
++    uint32_t channels = surround ? ((mask & 0x63F) == 0x63F ? 8 : 6) : 2;
++    const bool diagnostics = logx::SessionEnabled();
++    if (diagnostics) LogOutputDevice(master);
++    auto create = [&] {
++        WAVEFORMATEXTENSIBLE wf{};
++        wf.Format.wFormatTag = channels > 2 ? WAVE_FORMAT_EXTENSIBLE : WAVE_FORMAT_IEEE_FLOAT;
++        wf.Format.nChannels = WORD(channels);
++        wf.Format.nSamplesPerSec = kRate;
++        wf.Format.wBitsPerSample = 32;
++        wf.Format.nBlockAlign = WORD(channels * sizeof(float));
++        wf.Format.nAvgBytesPerSec = kRate * wf.Format.nBlockAlign;
++        if (channels > 2) {
++            wf.Format.cbSize = 22;
++            wf.Samples.wValidBitsPerSample = 32;
++            // FL, FR, centre, LFE, back left/right, then (7.1) side left/right.
++            wf.dwChannelMask = channels == 8 ? 0x63F : 0x3F;
++            wf.SubFormat = {WAVE_FORMAT_IEEE_FLOAT, 0, 0x0010, {0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71}};
 +        }
-+        DWORD mask = 0;
-+        const bool surround = SUCCEEDED(master->GetChannelMask(&mask)) && (mask & 0xF) == 0xF &&
-+                              ((mask & 0x30) == 0x30 || (mask & 0x600) == 0x600);
-+        // Keep side and back speakers distinct on a full 7.1 surround layout.
-+        // Legacy 7.1 wide (0xFF) has extra front speakers instead and stays 5.1.
-+        uint32_t channels = surround ? ((mask & 0x63F) == 0x63F ? 8 : 6) : 2;
-+        const bool diagnostics = logx::SessionEnabled();
-+        if (diagnostics) LogOutputDevice(master);
-+        auto create = [&] {
-+            WAVEFORMATEXTENSIBLE wf{};
-+            wf.Format.wFormatTag = channels > 2 ? WAVE_FORMAT_EXTENSIBLE : WAVE_FORMAT_IEEE_FLOAT;
-+            wf.Format.nChannels = WORD(channels);
-+            wf.Format.nSamplesPerSec = kRate;
-+            wf.Format.wBitsPerSample = 32;
-+            wf.Format.nBlockAlign = WORD(channels * sizeof(float));
-+            wf.Format.nAvgBytesPerSec = kRate * wf.Format.nBlockAlign;
-+            if (channels > 2) {
-+                wf.Format.cbSize = 22;
-+                wf.Samples.wValidBitsPerSample = 32;
-+                // FL, FR, centre, LFE, back left/right, then (7.1) side left/right.
-+                wf.dwChannelMask = channels == 8 ? 0x63F : 0x3F;
-+                wf.SubFormat = {WAVE_FORMAT_IEEE_FLOAT, 0, 0x0010, {0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71}};
-+            }
-+            return xa->CreateSourceVoice(&voice, &wf.Format);
-+        };
-+        HRESULT hr = create();
-+        while (FAILED(hr) && channels > 2) {
-+            channels = channels == 8 ? 6 : 2;
-+            hr = create();
-+        }
-+        if (FAILED(hr)) {
-+            LOGE("audio: Source voice unavailable; processed=%u submitted=0 played=0, clock stopped", SampleCounter());
-+            stop();
-+            return;
-+        }
-+        // Keep the frame width fixed while Stereo/5.1/7.1 changes the mixer routing live.
-+        SetOutputChannels(channels);
-+        hr = voice->Start();
-+        if (FAILED(hr)) {
-+            LOGE("audio: Start failed %08X; processed=%u submitted=0 played=0, clock stopped", unsigned(hr), SampleCounter());
++        return xa->CreateSourceVoice(&voice, &wf.Format);
++    };
++    hr = create();
++    while (FAILED(hr) && channels > 2) {
++        channels = channels == 8 ? 6 : 2;
++        hr = create();
++    }
++    if (FAILED(hr) || !voice || watch.lost) {
++        if (report) LOGE("audio: Source voice unavailable %08X; processed=%u submitted=0 played=0, retrying", unsigned(hr), SampleCounter());
++        stop();
++        return;
++    }
++    // Keep the frame width fixed while Stereo/5.1/7.1 changes the mixer routing live.
++    SetOutputChannels(channels);
++    hr = voice->Start();
++    if (FAILED(hr)) {
++        if (report) LOGE("audio: Start failed %08X; processed=%u submitted=0 played=0, retrying", unsigned(hr), SampleCounter());
++        stop();
++        return;
++    }
++    constexpr uint32_t kSlots = 4;
++    std::vector<float> bufs(kSlots * kFrames * channels);
++    uint64_t submitted = 0;
++    using Clock = std::chrono::steady_clock;
++    auto last_render = Clock::time_point{}, report_at = Clock::now();
++    double max_gap_ms = 0, max_render_ms = 0;
++    float peak = 0;
++    uint64_t clipped = 0, empty_queues = 0;
++    uint32_t min_queue = kSlots;
++    auto last_submit = Clock::now();
++    for (uint32_t n = 0;;) {
++        if (watch.lost || Clock::now() - last_submit >= std::chrono::seconds(1)) {
++            if (report) LOGE("audio: output device lost or stalled; processed=%u, retrying", SampleCounter());
 +            stop();
              return;
          }
 -        voice->Start();
-         constexpr uint32_t kFrames = kRate / 100, kSlots = 4;
+-        constexpr uint32_t kFrames = kRate / 100, kSlots = 4;
 -        std::vector<float> bufs(kSlots * kFrames * 2);
-+        std::vector<float> bufs(kSlots * kFrames * channels);
-+        uint64_t submitted = 0;
-+        using Clock = std::chrono::steady_clock;
-+        auto last_render = Clock::time_point{}, report_at = Clock::now();
-+        double max_gap_ms = 0, max_render_ms = 0;
-+        float peak = 0;
-+        uint64_t clipped = 0, empty_queues = 0;
-+        uint32_t min_queue = kSlots;
-         for (uint32_t n = 0;;) {
+-        for (uint32_t n = 0;;) {
 -            XAUDIO2_VOICE_STATE st;
-+            XAUDIO2_VOICE_STATE st{};
-             voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
-             if (st.BuffersQueued >= 3) {
-                 Sleep(2);
-                 continue;
+-            voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+-            if (st.BuffersQueued >= 3) {
+-                Sleep(2);
+-                continue;
++        XAUDIO2_VOICE_STATE st{};
++        voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
++        if (st.BuffersQueued >= 3) {
++            Sleep(2);
++            continue;
++        }
++        float* b = &bufs[(n % kSlots) * kFrames * channels];
++        auto begin = diagnostics ? Clock::now() : Clock::time_point{};
++        if (diagnostics) {
++            if (last_render != Clock::time_point{}) max_gap_ms = std::max(max_gap_ms, std::chrono::duration<double, std::milli>(begin - last_render).count());
++            last_render = begin;
++            min_queue = std::min(min_queue, st.BuffersQueued);
++            if (n > 3 && !st.BuffersQueued) ++empty_queues;
++        }
++        render(b, kFrames);
++        if (diagnostics) {
++            max_render_ms = std::max(max_render_ms, std::chrono::duration<double, std::milli>(Clock::now() - begin).count());
++            for (uint32_t i = 0; i < kFrames * channels; ++i) {
++                peak = std::max(peak, std::abs(b[i]));
++                if (std::abs(b[i]) >= 1.f) ++clipped;
              }
 -            float* b = &bufs[(n % kSlots) * kFrames * 2];
-+            float* b = &bufs[(n % kSlots) * kFrames * channels];
-+            auto begin = diagnostics ? Clock::now() : Clock::time_point{};
-+            if (diagnostics) {
-+                if (last_render != Clock::time_point{}) max_gap_ms = std::max(max_gap_ms, std::chrono::duration<double, std::milli>(begin - last_render).count());
-+                last_render = begin;
-+                min_queue = std::min(min_queue, st.BuffersQueued);
-+                if (n > 3 && !st.BuffersQueued) ++empty_queues;
-+            }
-             render(b, kFrames);
-+            if (diagnostics) {
-+                max_render_ms = std::max(max_render_ms, std::chrono::duration<double, std::milli>(Clock::now() - begin).count());
-+                for (uint32_t i = 0; i < kFrames * channels; ++i) {
-+                    peak = std::max(peak, std::abs(b[i]));
-+                    if (std::abs(b[i]) >= 1.f) ++clipped;
-+                }
-+            }
-             XAUDIO2_BUFFER xb{};
+-            render(b, kFrames);
+-            XAUDIO2_BUFFER xb{};
 -            xb.AudioBytes = kFrames * 8;
-+            xb.AudioBytes = kFrames * channels * sizeof(float);
-             xb.pAudioData = reinterpret_cast<const BYTE*>(b);
+-            xb.pAudioData = reinterpret_cast<const BYTE*>(b);
 -            voice->SubmitSourceBuffer(&xb);
-+            hr = voice->SubmitSourceBuffer(&xb);
-+            if (FAILED(hr)) {
-+                voice->GetState(&st, 0);
-+                LOGE("audio: Submit failed %08X; processed=%u submitted=%llu played=%llu, clock stopped",
-+                     unsigned(hr), SampleCounter(), (unsigned long long)submitted, (unsigned long long)st.SamplesPlayed);
-+                stop();
-+                return;
-+            }
-+            submitted += kFrames;
-+            if (diagnostics && Clock::now() - report_at >= std::chrono::seconds(1)) {
-+                XAUDIO2_PERFORMANCE_DATA perf{};
-+                xa->GetPerformanceData(&perf);
-+                voice->GetState(&st, 0);
-+                LOGI("audio session: processed=%u submitted=%llu played=%llu queued=%u min_queue=%u empty_queues=%llu glitches=%u max_gap_ms=%.3f max_render_ms=%.3f peak=%.6f samples_at_limit=%llu channels=%u mask=%08X requested=%u active=%u",
-+                     SampleCounter(), (unsigned long long)submitted, (unsigned long long)st.SamplesPlayed, st.BuffersQueued, min_queue,
-+                     (unsigned long long)empty_queues, perf.GlitchesSinceEngineStarted, max_gap_ms, max_render_ms, peak,
-+                     (unsigned long long)clipped, channels, unsigned(mask), unsigned(GetSoundOutput()), unsigned(ActiveSoundOutput()));
-+                report_at = Clock::now();max_gap_ms = max_render_ms = 0;peak = 0;clipped = 0;min_queue = kSlots;
-+            }
+-            n++;  // only a submitted buffer takes a slot, XAudio2 still reads the queued ones
++        }
++        XAUDIO2_BUFFER xb{};
++        xb.AudioBytes = kFrames * channels * sizeof(float);
++        xb.pAudioData = reinterpret_cast<const BYTE*>(b);
++        hr = voice->SubmitSourceBuffer(&xb);
++        if (FAILED(hr)) {
++            voice->GetState(&st, 0);
++            if (report) LOGE("audio: Submit failed %08X; processed=%u submitted=%llu played=%llu, retrying",
++                 unsigned(hr), SampleCounter(), (unsigned long long)submitted, (unsigned long long)st.SamplesPlayed);
++            stop();
++            return;
++        }
++        submitted += kFrames;
++        last_submit = Clock::now();
++        report = true;
++        if (diagnostics && Clock::now() - report_at >= std::chrono::seconds(1)) {
++            XAUDIO2_PERFORMANCE_DATA perf{};
++            xa->GetPerformanceData(&perf);
++            voice->GetState(&st, 0);
++            LOGI("audio session: processed=%u submitted=%llu played=%llu queued=%u min_queue=%u empty_queues=%llu glitches=%u max_gap_ms=%.3f max_render_ms=%.3f peak=%.6f samples_at_limit=%llu channels=%u mask=%08X requested=%u active=%u",
++                 SampleCounter(), (unsigned long long)submitted, (unsigned long long)st.SamplesPlayed, st.BuffersQueued, min_queue,
++                 (unsigned long long)empty_queues, perf.GlitchesSinceEngineStarted, max_gap_ms, max_render_ms, peak,
++                 (unsigned long long)clipped, channels, unsigned(mask), unsigned(GetSoundOutput()), unsigned(ActiveSoundOutput()));
++            report_at = Clock::now();max_gap_ms = max_render_ms = 0;peak = 0;clipped = 0;min_queue = kSlots;
++        }
 +#ifndef XBE_RELEASE
-+            if (n < 3) {
-+                voice->GetState(&st, 0);
-+                LOGI("audio: processed=%u submitted=%llu played=%llu queued=%u channels=%u master_mask=%08X (processed counter wraps at 32 bits)",
-+                     SampleCounter(), (unsigned long long)submitted, (unsigned long long)st.SamplesPlayed, st.BuffersQueued,
-+                     channels, unsigned(mask));
-+            }
++        if (n < 3) {
++            voice->GetState(&st, 0);
++            LOGI("audio: processed=%u submitted=%llu played=%llu queued=%u channels=%u master_mask=%08X (processed counter wraps at 32 bits)",
++                 SampleCounter(), (unsigned long long)submitted, (unsigned long long)st.SamplesPlayed, st.BuffersQueued,
++                 channels, unsigned(mask));
++        }
 +#endif
-             n++;  // only a submitted buffer takes a slot, XAudio2 still reads the queued ones
++        n++;  // only a submitted buffer takes a slot, XAudio2 still reads the queued ones
++    }
++}
++
++static void RenderUnheard(const std::function<void(float*, uint32_t)>& render) {
++    // Keep guest APU time, packet completions and envelopes advancing without
++    // a device. PumpDevice has released the queue and restored stereo width.
++    float scratch[2 * kFrames];
++    auto next = std::chrono::steady_clock::now();
++    for (uint32_t frames = 0; frames < kRate; frames += kFrames) {
++        render(scratch, kFrames);
++        next += std::chrono::milliseconds(10);
++        std::this_thread::sleep_until(next);
++    }
++}
++
++void StartOutput(std::function<void(float*, uint32_t)> render) {
++    std::thread([render] {
++        bool report = true;
++        for (;;) {
++            PumpDevice(render, report);
++            RenderUnheard(render);
          }
      }).detach();
+ }
 diff --git a/runtime/core/diag.h b/runtime/core/diag.h
 index 200d6b4..99143e0 100644
 --- a/runtime/core/diag.h
@@ -2296,10 +2394,10 @@ index 8ff1924..8c6f9d6 100644
  inline void x87_push(X86Context& ctx, double v) {
      ctx.top = (ctx.top - 1) & 7;
 diff --git a/runtime/gpu/backend.h b/runtime/gpu/backend.h
-index 14a066a..557e735 100644
+index 14a066a..3a9e48a 100644
 --- a/runtime/gpu/backend.h
 +++ b/runtime/gpu/backend.h
-@@ -1,12 +1,24 @@
+@@ -1,12 +1,36 @@
  #pragma once
  #include <atomic>
 +#include <array>
@@ -2321,10 +2419,22 @@ index 14a066a..557e735 100644
 +std::array<BackendShaderSource, kBackendShaderCount> BackendShaderSources();
 +bool PrepareVertexShaderCache(const std::vector<uint32_t>& program, uint16_t regs, uint64_t decode, std::string& key);
 +
++// Optional opaque triangle draws with tightly packed float4 attributes. Only
++// descriptors come from the title. Bytecode stays in the local compiler cache.
++struct LoadingPipeline {
++    uint64_t vs, ps;
++    std::string vertex_key, pixel_key;
++    unsigned attributes;
++    bool cull, ccw;
++};
++using LoadingPipelines = const std::vector<LoadingPipeline>& (*)();
++// Consumed by the next Present on this thread, including the threaded backend.
++inline thread_local LoadingPipelines g_loading_pipelines = nullptr;
++
  // D3DCLEAR flags as the XDK defines them
  enum : uint32_t {
      kClearTarget = 0xF0,  // ARGB channels
-@@ -24,6 +36,7 @@ public:
+@@ -24,6 +48,7 @@ public:
                         uint32_t stencil) = 0;
      // indices: the title's 16 bit indices, null for non indexed draws, then start is the first vertex
      virtual void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) = 0;
@@ -2332,7 +2442,7 @@ index 14a066a..557e735 100644
      virtual void Copy(const Surface& src, const Surface& dst, uint32_t count, uint32_t src_rects_va,
                        uint32_t dst_points_va) = 0;
      virtual void Present(const Surface& front) = 0;
-@@ -54,6 +67,8 @@ private:
+@@ -54,6 +79,8 @@ private:
  };
  
  std::unique_ptr<Backend> CreateBackend();
@@ -2341,7 +2451,7 @@ index 14a066a..557e735 100644
  // the same backend driven from a thread of its own: calls return once recorded
  std::unique_ptr<Backend> CreateThreadedBackend(std::unique_ptr<Backend> inner);
  
-@@ -65,4 +80,12 @@ inline std::atomic<uint64_t> g_perf_sync_late{0}, g_perf_sync_block{0};  // read
+@@ -65,4 +92,12 @@ inline std::atomic<uint64_t> g_perf_sync_late{0}, g_perf_sync_block{0};  // read
  // F3: save the next frame, every draw and target, under diag::CaptureDir
  inline std::atomic<bool> g_capture{false};
  
@@ -2355,7 +2465,7 @@ index 14a066a..557e735 100644
 +
  }  // namespace gpu
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 16395fa..db901e0 100644
+index 16395fa..03f4e29 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
 @@ -9,31 +9,40 @@
@@ -2643,7 +2753,7 @@ index 16395fa..db901e0 100644
      void EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh);
      bool BindStageTexturesAndTargets(const State& s, DrawTextures& stages);
      ID3D12Resource* BindTexture(const State& s, int stage, DrawTextures& stages);
-@@ -501,9 +584,9 @@ private:
+@@ -501,17 +584,18 @@ private:
                                        DrawTextures& stages);
      ID3D12Resource* BindGuestTexture(const State& s, int stage, const TextureDesc& d, const FormatInfo& fi,
                                       DrawTextures& stages);
@@ -2655,8 +2765,9 @@ index 16395fa..db901e0 100644
      void UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, const std::vector<uint8_t>& px, uint32_t pitch);
      void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
      void BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k);
-@@ -511,7 +594,7 @@ private:
+     void KeyDepthStencil(const State& s, const Assembled& a, PsoKey& k);
      ID3D12PipelineState* EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
++    void WarmLoadingPipeline(LoadingPipelines recipes) noexcept;
      void FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps, D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) const;
      void ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d);
 -    float PointScale() const;  // host pixels per console pixel of the bound target
@@ -2664,7 +2775,7 @@ index 16395fa..db901e0 100644
      void UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages,
                           GuestExtent size, DrawConstants& c);
      void FillTextureConstants(const State& s, const DrawTextures& stages, DrawConstants& c);
-@@ -519,16 +602,21 @@ private:
+@@ -519,16 +603,21 @@ private:
      void CaptureDraw(const State& s, uint32_t prim, uint32_t count, const PsoKey& k, const DrawConstants& c,
                       const DrawTextures& stages);
      void CaptureTextures(const State& s, const DrawTextures& stages);
@@ -2690,7 +2801,7 @@ index 16395fa..db901e0 100644
      // visibility tests
      bool EnsureQueries();
      uint32_t BeginCountedDraw(const State& s);
-@@ -538,8 +626,9 @@ private:
+@@ -538,8 +627,9 @@ private:
      // shaders by source hash: Compile returns the bytecode and sets hash
      ID3DBlob* Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash);
      // Blit's pipeline
@@ -2702,7 +2813,7 @@ index 16395fa..db901e0 100644
      // Init, in order, each callee right after its caller
      bool CreateDevice();
      bool CreateSwapChain(HWND hwnd);
-@@ -556,7 +645,9 @@ private:
+@@ -556,7 +646,9 @@ private:
      void ResizeSwap();
      void UploadGammaRamp();
      void DrawFrame(Target* t, uint32_t bi);
@@ -2713,7 +2824,7 @@ index 16395fa..db901e0 100644
      void RenderUi();
      void ReleaseOldTextures();
      void ResetFrame();
-@@ -564,7 +655,7 @@ private:
+@@ -564,7 +656,7 @@ private:
      void ApplySettings();
      ComPtr<ID3D12Resource> Shrink(ID3D12Resource* src, D3D12_RESOURCE_STATES& st, DXGI_FORMAT fmt, uint32_t w,
                                    uint32_t h, const ShrinkOptions& o = {});
@@ -2722,7 +2833,7 @@ index 16395fa..db901e0 100644
      void CapStep(const Surface& rt);
      // a resource CapSave shrinks to w x h and writes, in state *state, colour times mul
      struct CapImage {
-@@ -577,6 +668,11 @@ private:
+@@ -577,6 +669,11 @@ private:
      };
      void CapSave(const CapImage& img, const char* name);
      void CapSave(Target& t, const char* name);
@@ -2734,7 +2845,20 @@ index 16395fa..db901e0 100644
      // a surface's place in targets_: its key, console size and entry, end when it has none
      struct TargetSlot {
          uint32_t data;
-@@ -663,6 +759,8 @@ private:
+@@ -656,6 +753,12 @@ private:
+     std::unordered_map<uint64_t, ComPtr<ID3DBlob>> blobs_;
+     std::unordered_map<uint64_t, uint64_t> shader_src_;  // vertex and pixel program keys to source hash
+     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> psos_;
++    struct PreparedPipeline {
++        ComPtr<ID3DBlob> vs, ps;
++        ComPtr<ID3D12PipelineState> state;
++    };
++    std::unordered_map<uint64_t, PreparedPipeline> prepared_;
++    unsigned warm_samples_ = 0, warm_index_ = 0;
+     std::unordered_map<uint64_t, uint32_t> samplers_;
+     uint32_t smp_used_ = 0;
+     std::unordered_map<uint64_t, Target> targets_;
+@@ -663,6 +766,8 @@ private:
      std::unordered_map<uint64_t, Tex> textures_;  // by data address, a P8 texture's with its palette's above
      std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> blit_psos_;
      Extension* ext_ = nullptr;
@@ -2743,7 +2867,7 @@ index 16395fa..db901e0 100644
      // one frame capture: every draw in a text file, each target as the frame leaves it, the textures it read
      FILE* cap_ = nullptr;
      std::filesystem::path cap_dir_;
-@@ -687,11 +785,17 @@ private:
+@@ -687,11 +792,17 @@ private:
      Target* bound_ds_ = nullptr;
      Target* draw_rt_ = nullptr;  // the draw's targets, the bound ones go when a texture's copy is drawn
      Target* draw_ds_ = nullptr;
@@ -2761,7 +2885,7 @@ index 16395fa..db901e0 100644
      // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
      struct Late {
          ComPtr<ID3D12Resource> rb[kFrames];
-@@ -747,16 +851,22 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
+@@ -747,16 +858,22 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
                          ui_heap_->GetCPUDescriptorHandleForHeapStart(), ui_heap_->GetGPUDescriptorHandleForHeapStart());
      LoadSettings();
      Begin();
@@ -2786,7 +2910,7 @@ index 16395fa..db901e0 100644
      // dedicated GPU first on hybrid laptops
      ComPtr<IDXGIFactory6> f6;
      ComPtr<IDXGIAdapter1> adapter;
-@@ -827,7 +937,7 @@ void D3D12Backend::CreateHeaps() {
+@@ -827,7 +944,7 @@ void D3D12Backend::CreateHeaps() {
      smp_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerCount, true, smp_heap_);
      rtv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvCount + kFrames, false, rtv_heap_);
      dsv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvCount, false, dsv_heap_);
@@ -2795,7 +2919,7 @@ index 16395fa..db901e0 100644
      for (uint32_t i = kRtvCount; i-- > 0;) free_rtv_.push_back(i);
      for (uint32_t i = kDsvCount; i-- > 0;) free_dsv_.push_back(i);
  }
-@@ -882,8 +992,38 @@ void D3D12Backend::CreateGammaLut() {
+@@ -882,8 +999,38 @@ void D3D12Backend::CreateGammaLut() {
                                    IID_PPV_ARGS(&lut_));
  }
  
@@ -2835,7 +2959,7 @@ index 16395fa..db901e0 100644
      ext_ = g_extension.get();
      if (ext_) {
          ext_->Settings();
-@@ -909,6 +1049,7 @@ void D3D12Backend::Submit(bool wait) {
+@@ -909,6 +1056,7 @@ void D3D12Backend::Submit(bool wait) {
          WaitFence(fence_value_);
          f.alloc->Reset();
          f.garbage.clear();
@@ -2843,7 +2967,7 @@ index 16395fa..db901e0 100644
          f.used = 0;
          f.srv = 0;
          cl_->Reset(f.alloc.Get(), nullptr);
-@@ -919,6 +1060,7 @@ void D3D12Backend::Submit(bool wait) {
+@@ -919,6 +1067,7 @@ void D3D12Backend::Submit(bool wait) {
  void D3D12Backend::Flush() { Submit(true); }
  
  void D3D12Backend::WaitFence(uint64_t value) {
@@ -2851,7 +2975,7 @@ index 16395fa..db901e0 100644
      fence_->SetEventOnCompletion(value, event_);
      WaitForSingleObject(event_, INFINITE);
  }
-@@ -932,6 +1074,7 @@ void D3D12Backend::SetFullViewport(uint32_t w, uint32_t h) {
+@@ -932,6 +1081,7 @@ void D3D12Backend::SetFullViewport(uint32_t w, uint32_t h) {
  
  // one w x h colour target for a Blit, the draw's bound targets forgotten
  void D3D12Backend::SetBlitTarget(D3D12_CPU_DESCRIPTOR_HANDLE rtv, uint32_t w, uint32_t h) {
@@ -2859,7 +2983,7 @@ index 16395fa..db901e0 100644
      cl_->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
      bound_rt_ = bound_ds_ = nullptr;
      SetFullViewport(w, h);
-@@ -939,14 +1082,14 @@ void D3D12Backend::SetBlitTarget(D3D12_CPU_DESCRIPTOR_HANDLE rtv, uint32_t w, ui
+@@ -939,14 +1089,14 @@ void D3D12Backend::SetBlitTarget(D3D12_CPU_DESCRIPTOR_HANDLE rtv, uint32_t w, ui
  
  D3D12Backend::Alloc D3D12Backend::Upload(uint64_t size, uint64_t align) {
      Frame& f = CurrentFrame();
@@ -2876,7 +3000,7 @@ index 16395fa..db901e0 100644
      ComPtr<ID3D12Resource> r;
      D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_UPLOAD};
      constexpr uint64_t kOwnAlign = 0x10000;  // a committed buffer's size granularity
-@@ -989,6 +1132,8 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
+@@ -989,6 +1139,8 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
      (it->second.depth ? free_dsv_ : free_rtv_).push_back(it->second.view);
      CurrentFrame().garbage.push_back(it->second.res);
      if (it->second.fb) CurrentFrame().garbage.push_back(it->second.fb);
@@ -2885,7 +3009,7 @@ index 16395fa..db901e0 100644
      targets_.erase(it);
  }
  
-@@ -996,10 +1141,22 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
+@@ -996,10 +1148,22 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
  bool D3D12Backend::CreateTargetResource(Target& t, const Surface& s) {
      float sc = scale_;
      if (ext_) ext_->MakeTarget(s, t.depth, t.gw, t.gh, sc, t.fmt);
@@ -2910,7 +3034,7 @@ index 16395fa..db901e0 100644
      D3D12_CLEAR_VALUE cv{};
      if (t.depth) {
          td.Format = DXGI_FORMAT_R24G8_TYPELESS;
-@@ -1026,7 +1183,8 @@ bool D3D12Backend::CreateTargetView(Target& t) {
+@@ -1026,7 +1190,8 @@ bool D3D12Backend::CreateTargetView(Target& t) {
      if (t.depth) {
          D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
          dv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
@@ -2920,7 +3044,7 @@ index 16395fa..db901e0 100644
          dev_->CreateDepthStencilView(t.res.Get(), &dv, Cpu(dsv_heap_.Get(), t.view, dsv_inc_));
          float one = 1;
          cl_->ClearDepthStencilView(Cpu(dsv_heap_.Get(), t.view, dsv_inc_),
-@@ -1090,7 +1248,7 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
+@@ -1090,7 +1255,7 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
      t.gw = slot.gw;
      t.gh = slot.gh;
      if (!CreateTargetResource(t, s)) return nullptr;
@@ -2929,7 +3053,7 @@ index 16395fa..db901e0 100644
      // an empty pool drops the new resource with t
      if (!CreateTargetView(t)) return nullptr;
      t.data = slot.data;
-@@ -1102,13 +1260,50 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
+@@ -1102,13 +1267,50 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
      return &ref;
  }
  
@@ -2982,7 +3106,7 @@ index 16395fa..db901e0 100644
          Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
          rt->drawn = true;
      }
-@@ -1128,13 +1323,23 @@ bool D3D12Backend::BindTargets(const State& s) {
+@@ -1128,13 +1330,23 @@ bool D3D12Backend::BindTargets(const State& s) {
  
  constexpr uint64_t kDepthCopyKey = ~0ull;  // DepthCopy's pipeline in blit_psos_
  
@@ -3010,7 +3134,7 @@ index 16395fa..db901e0 100644
      if (!vs || !ps) return nullptr;
      D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
      p.pRootSignature = root_.Get();
-@@ -1149,14 +1354,17 @@ ID3D12PipelineState* D3D12Backend::EnsureDepthCopyPipeline() {
+@@ -1149,14 +1361,17 @@ ID3D12PipelineState* D3D12Backend::EnsureDepthCopyPipeline() {
      p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
      p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
      p.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
@@ -3030,7 +3154,7 @@ index 16395fa..db901e0 100644
      Transition(src.res.Get(), src.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
      Transition(dst.res.Get(), dst.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
      D3D12_CPU_DESCRIPTOR_HANDLE dh = Cpu(dsv_heap_.Get(), dst.view, dsv_inc_);
-@@ -1165,7 +1373,8 @@ void D3D12Backend::DrawDepthCopy(Target& src, Target& dst, ID3D12PipelineState*
+@@ -1165,7 +1380,8 @@ void D3D12Backend::DrawDepthCopy(Target& src, Target& dst, ID3D12PipelineState*
      uint32_t slot = AllocSrvSlots(1);
      D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
      sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
@@ -3040,7 +3164,7 @@ index 16395fa..db901e0 100644
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.Texture2D.MipLevels = 1;
      dev_->CreateShaderResourceView(src.res.Get(), &sv, Cpu(srv_heap_.Get(), slot, srv_inc_));
-@@ -1190,7 +1399,7 @@ bool D3D12Backend::DepthCopy(const State& s) {
+@@ -1190,7 +1406,7 @@ bool D3D12Backend::DepthCopy(const State& s) {
      if (di == targets_.end() || si == targets_.end() || di == si) return false;
      Target& dst = di->second;
      Target& src = si->second;
@@ -3049,7 +3173,7 @@ index 16395fa..db901e0 100644
      if (!pso) return false;
      DrawDepthCopy(src, dst, pso);
      return true;
-@@ -1237,7 +1446,8 @@ ComPtr<ID3D12Resource> D3D12Backend::CreatePixelTexture(const std::vector<uint8_
+@@ -1237,7 +1453,8 @@ ComPtr<ID3D12Resource> D3D12Backend::CreatePixelTexture(const std::vector<uint8_
  
  // CPU pixels of a color surface into its host target, scaled
  void D3D12Backend::UploadTarget(Target& t, const Surface& s) {
@@ -3059,7 +3183,7 @@ index 16395fa..db901e0 100644
      TextureDesc d;
      if (!Describe(s.header, d) || Format(d.format).depth) return;
      std::vector<uint8_t> px;
-@@ -1256,7 +1466,8 @@ void D3D12Backend::UploadTarget(Target& t, const Surface& s) {
+@@ -1256,7 +1473,8 @@ void D3D12Backend::UploadTarget(Target& t, const Surface& s) {
      SetBlitTarget(Cpu(rtv_heap_.Get(), t.view, rtv_inc_), t.w, t.h);
      float uv[4] = {0, 0, 1, 1};
      float mul = 1 / t.range;
@@ -3069,7 +3193,7 @@ index 16395fa..db901e0 100644
      CurrentFrame().garbage.push_back(tex);
      t.epoch = DirtyEpoch(t.data);
      t.sig = MemSig(t.data, t.bytes);
-@@ -1317,10 +1528,152 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
+@@ -1317,10 +1535,164 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
      dev_->CreateShaderResourceView(lut_.Get(), &sv, Cpu(srv_heap_.Get(), slot + 1, srv_inc_));
      uint32_t si = EnsureBlitSamplers();
      Alloc cb = Upload(256, 256);
@@ -3222,10 +3346,22 @@ index 16395fa..db901e0 100644
 +        if (!ok) DeleteFileW(temp.c_str());  // Only the uniquely created file in our cache directory.
 +        return ok;
 +    } catch (...) { return false; }
++}
++
++bool ReadShaderKey(const std::string& key, ComPtr<ID3DBlob>& code) {
++    if (key.size() != 64) return false;
++    ShaderDigest digest{};
++    for (size_t i = 0; i < key.size(); ++i) {
++        const char c = key[i];
++        unsigned n = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 16;
++        if (n == 16) return false;
++        digest[i / 2] |= uint8_t(n << (i % 2 ? 0 : 4));
++    }
++    return ReadShaderCache(digest, code);
  }
  
  ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash) {
-@@ -1332,23 +1685,42 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
+@@ -1332,23 +1704,42 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
      if (it != blobs_.end()) return it->second.Get();
      ComPtr<ID3DBlob> code;
      ComPtr<ID3DBlob> err;
@@ -3273,7 +3409,7 @@ index 16395fa..db901e0 100644
      D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
      d.pRootSignature = root_.Get();
      d.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
-@@ -1361,17 +1733,18 @@ D3D12_GRAPHICS_PIPELINE_STATE_DESC D3D12Backend::FullScreenPipelineDesc(ID3DBlob
+@@ -1361,17 +1752,18 @@ D3D12_GRAPHICS_PIPELINE_STATE_DESC D3D12Backend::FullScreenPipelineDesc(ID3DBlob
      d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
      d.NumRenderTargets = 1;
      d.RTVFormats[0] = rtv;
@@ -3296,7 +3432,7 @@ index 16395fa..db901e0 100644
      if (over) {
          auto& blend = d.BlendState.RenderTarget[0];
          // premultiplied colour, the target keeps its alpha
-@@ -1382,14 +1755,14 @@ ID3D12PipelineState* D3D12Backend::EnsureBlitPipeline(DXGI_FORMAT rtv, bool over
+@@ -1382,14 +1774,14 @@ ID3D12PipelineState* D3D12Backend::EnsureBlitPipeline(DXGI_FORMAT rtv, bool over
          blend.DestBlendAlpha = D3D12_BLEND_ONE;
          blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
      }
@@ -3314,7 +3450,7 @@ index 16395fa..db901e0 100644
      uint64_t source_seed = Hash(hlsl, std::strlen(hlsl), seed);
      auto& pso = blit_psos_[Hash(entry, std::strlen(entry), source_seed)];
      if (pso) return pso.Get();
-@@ -1397,7 +1770,7 @@ ID3D12PipelineState* D3D12Backend::EnsurePassPipeline(const char* hlsl, const ch
+@@ -1397,7 +1789,7 @@ ID3D12PipelineState* D3D12Backend::EnsurePassPipeline(const char* hlsl, const ch
      ID3DBlob* vs = Compile(hlsl, "vs", "vs_5_0", h);
      ID3DBlob* ps = Compile(hlsl, entry, "ps_5_0", h);
      if (!vs || !ps) return nullptr;
@@ -3323,7 +3459,7 @@ index 16395fa..db901e0 100644
      if (blend >= 0) {
          auto& b = d.BlendState.RenderTarget[0];
          b.BlendEnable = TRUE;
-@@ -1405,26 +1778,48 @@ ID3D12PipelineState* D3D12Backend::EnsurePassPipeline(const char* hlsl, const ch
+@@ -1405,26 +1797,48 @@ ID3D12PipelineState* D3D12Backend::EnsurePassPipeline(const char* hlsl, const ch
          b.DestBlend = b.DestBlendAlpha = D3D12_BLEND_INV_BLEND_FACTOR;
          b.BlendOp = b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
      }
@@ -3376,7 +3512,7 @@ index 16395fa..db901e0 100644
      cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
      SetFullViewport(w, h);
      if (blend >= 0) {
-@@ -1435,11 +1830,60 @@ void D3D12Backend::Pass(const char* hlsl, const char* entry, DXGI_FORMAT rtv, D3
+@@ -1435,11 +1849,60 @@ void D3D12Backend::Pass(const char* hlsl, const char* entry, DXGI_FORMAT rtv, D3
      bound_rt_ = bound_ds_ = nullptr;
  }
  
@@ -3438,7 +3574,7 @@ index 16395fa..db901e0 100644
          td.Flags = D3D12_RESOURCE_FLAG_NONE;
          t.fb_state = D3D12_RESOURCE_STATE_COPY_DEST;
          if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, t.fb_state, nullptr,
-@@ -1447,9 +1891,9 @@ ID3D12Resource* D3D12Backend::Feedback(Target& t) {
+@@ -1447,9 +1910,9 @@ ID3D12Resource* D3D12Backend::Feedback(Target& t) {
              return nullptr;
          }
      }
@@ -3450,7 +3586,7 @@ index 16395fa..db901e0 100644
      Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
      return t.fb.Get();
  }
-@@ -1503,6 +1947,14 @@ void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
+@@ -1503,6 +1966,14 @@ void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
      b.DestBlendAlpha = Blend(k.dst, true);
      b.BlendOpAlpha = BlendOp(k.op);
      b.RenderTargetWriteMask = UINT8(k.wmask);
@@ -3465,7 +3601,7 @@ index 16395fa..db901e0 100644
      d.SampleMask = UINT_MAX;
      d.RasterizerState.FillMode = k.fill == kFillWireframe ? D3D12_FILL_MODE_WIREFRAME : D3D12_FILL_MODE_SOLID;
      d.RasterizerState.CullMode = k.cull ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
-@@ -1515,7 +1967,8 @@ void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
+@@ -1515,7 +1986,8 @@ void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
      d.NumRenderTargets = k.has_rt ? 1 : 0;
      d.RTVFormats[0] = k.has_rt ? DXGI_FORMAT(k.rtfmt) : DXGI_FORMAT_UNKNOWN;
      d.DSVFormat = k.has_ds ? DXGI_FORMAT_D24_UNORM_S8_UINT : DXGI_FORMAT_UNKNOWN;
@@ -3475,7 +3611,7 @@ index 16395fa..db901e0 100644
  }
  
  // a point is drawn as its whole console pixel by a geometry shader, solid, front facing and never culled
-@@ -1529,10 +1982,11 @@ void D3D12Backend::ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
+@@ -1529,16 +2001,74 @@ void D3D12Backend::ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
      d.RasterizerState.FrontCounterClockwise = FALSE;
  }
  
@@ -3487,10 +3623,73 @@ index 16395fa..db901e0 100644
 +    c.surf[3] = 1;
 +    c.hostscale[0] = t ? float(t->w) / c.surf[0] : 1;
 +    c.hostscale[1] = t ? float(t->h) / c.surf[1] : 1;
++}
++
++// Spend at most one creation per loading frame, using the active device's
++// supported sample count. Skip misses and let real draws take the normal path.
++void D3D12Backend::WarmLoadingPipeline(LoadingPipelines recipes) noexcept {
++    try {
++        if (warm_samples_ != msaa_samples_) {
++            warm_samples_ = msaa_samples_;
++            warm_index_ = 0;
++        }
++        const auto& list = recipes();
++        if (warm_index_ >= list.size()) return;
++        const auto& r = list[warm_index_++];
++        if (!r.attributes || r.attributes > 16) return;
++        PsoKey k;
++        std::memset(&k, 0, sizeof(k)); // including padding, as in BuildPipelineKey
++        k.vs = r.vs;
++        k.ps = r.ps;
++        k.regs = (1u << r.attributes) - 1;
++        for (unsigned i = 0; i < r.attributes; ++i)
++            k.elements[i] = DXGI_FORMAT_R32G32B32A32_FLOAT | ((16 * i) << 16);
++        k.topo = uint32_t(Topology::Triangles);
++        k.has_rt = k.has_ds = 1;
++        k.rtfmt = kBgra;
++        k.samples = msaa_samples_;
++        k.wmask = 15;
++        k.zen = k.zwrite = k.sten = 1;
++        k.zfunc = 0x203; // LEQUAL
++        k.sfunc = 0x207; // ALWAYS
++        k.smask = k.swmask = 255;
++        k.sfail = k.szfail = 0x1E00; // KEEP on failure, zero on pass
++        k.cull = r.cull;
++        k.ccw = r.ccw;
++        k.fill = 0x1B02;
++        const auto h = Hash(&k, sizeof(k));
++        if (psos_.contains(h) || prepared_.contains(h)) return;
++        PreparedPipeline item;
++        if (!ReadShaderKey(r.vertex_key, item.vs) || !ReadShaderKey(r.pixel_key, item.ps)) return;
++        D3D12_INPUT_ELEMENT_DESC el[16];
++        D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
++        d.InputLayout = {el, FillInputLayout(k, el)};
++        FillPipelineDesc(k, item.vs.Get(), item.ps.Get(), d);
++        if (SUCCEEDED(CreateMeasuredPipeline(dev_.Get(), d, item.state)) && item.state)
++            prepared_.emplace(h, std::move(item));
++    } catch (...) { /* Optional work must never abort a load. */ }
  }
  
  ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) {
-@@ -1546,8 +2000,8 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
+     uint64_t h = Hash(&k, sizeof(k));
+     auto it = psos_.find(h);
+     if (it != psos_.end()) return it->second.Get();
++    // Never let a reordered catalogue or stale hint replace the real shaders.
++    // The normal hot path above still needs only one map lookup.
++    if (auto found = prepared_.find(h); found != prepared_.end()) {
++        auto item = std::move(found->second);
++        prepared_.erase(found);
++        const auto same = [](ID3DBlob* a, ID3DBlob* b) {
++            return a->GetBufferSize() == b->GetBufferSize() &&
++                   !std::memcmp(a->GetBufferPointer(), b->GetBufferPointer(), a->GetBufferSize());
++        };
++        if (same(vs, item.vs.Get()) && same(ps, item.ps.Get()))
++            return psos_.emplace(h, std::move(item.state)).first->second.Get();
++    }
+     D3D12_INPUT_ELEMENT_DESC el[16];
+     uint32_t n = FillInputLayout(k, el);
+     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+@@ -1546,8 +2076,8 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
      FillPipelineDesc(k, vs, ps, d);
      if (k.topo == uint32_t(Topology::Points)) ExpandPoints(d);
      ComPtr<ID3D12PipelineState> pso;
@@ -3501,7 +3700,7 @@ index 16395fa..db901e0 100644
      psos_[h] = pso;
      return pso.Get();
  }
-@@ -1575,19 +2029,26 @@ ID3D12Resource* D3D12Backend::BindTargetTexture(const State& s, int stage, const
+@@ -1575,19 +2105,26 @@ ID3D12Resource* D3D12Backend::BindTargetTexture(const State& s, int stage, const
      info.kind = kTex2D;
      // a pass shrinking it averages each tap over a console texel, else upscaled taps skip texels and ghost
      Target* rt = FindTarget(s.rt, false);
@@ -3536,7 +3735,7 @@ index 16395fa..db901e0 100644
  }
  
  bool SameTexture(const Tex& tx, const TextureDesc& d) {
-@@ -1595,17 +2056,34 @@ bool SameTexture(const Tex& tx, const TextureDesc& d) {
+@@ -1595,17 +2132,34 @@ bool SameTexture(const Tex& tx, const TextureDesc& d) {
             tx.d.depth == d.depth && tx.d.levels == d.levels && tx.d.cube == d.cube && tx.d.pitch == d.pitch;
  }
  
@@ -3579,7 +3778,7 @@ index 16395fa..db901e0 100644
      if (bc && ((w & 3) || (h & 3))) {
          w = (w + 3) & ~3u;
          h = (h + 3) & ~3u;
-@@ -1622,7 +2100,6 @@ bool D3D12Backend::CreateTexture(Tex& tx, const TextureDesc& d, const FormatInfo
+@@ -1622,7 +2176,6 @@ bool D3D12Backend::CreateTexture(Tex& tx, const TextureDesc& d, const FormatInfo
      td.SampleDesc.Count = 1;
      if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                               IID_PPV_ARGS(&tx.res)))) {
@@ -3587,7 +3786,7 @@ index 16395fa..db901e0 100644
          return false;
      }
      return true;
-@@ -1664,19 +2141,26 @@ void D3D12Backend::UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, const std
+@@ -1664,19 +2217,26 @@ void D3D12Backend::UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, const std
  }
  
  void D3D12Backend::UploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint8_t* p,
@@ -3617,7 +3816,7 @@ index 16395fa..db901e0 100644
      Transition(tx.res.Get(), st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
  }
  
-@@ -1725,22 +2209,49 @@ ID3D12Resource* D3D12Backend::BindGuestTexture(const State& s, int stage, const
+@@ -1725,22 +2285,49 @@ ID3D12Resource* D3D12Backend::BindGuestTexture(const State& s, int stage, const
      Tex& tx = textures_[key];
      uint32_t total = TotalSize(d);
      bool same = SameTexture(tx, d);
@@ -3679,7 +3878,7 @@ index 16395fa..db901e0 100644
      }
      FillTextureView(tx, d, stages.sv[stage]);
      if (fi.depth) info.shadow = ShadowDepthKind(d.format);
-@@ -1756,6 +2267,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1756,6 +2343,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      stages.rt[stage] = false;
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
@@ -3687,7 +3886,7 @@ index 16395fa..db901e0 100644
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
      sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-@@ -1798,7 +2310,10 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
+@@ -1798,7 +2386,10 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
      bool anisotropic = min == kTexfAnisotropic || mag == kTexfAnisotropic;
      uint32_t an = anisotropic ? std::max<uint32_t>(t[kTssMaxAnisotropy], 1) : 1;
      // forced only where the title filters across mip levels and the texture has them
@@ -3699,7 +3898,17 @@ index 16395fa..db901e0 100644
      if (an > 1) {
          sd.Filter = D3D12_FILTER_ANISOTROPIC;
          sd.MaxAnisotropy = std::min<uint32_t>(an, 16);
-@@ -1824,8 +2339,26 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
+@@ -1807,7 +2398,8 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
+     sd.AddressU = Address(clamp && t[kTssAddressU] == kTaddressWrap ? kTaddressClamp : t[kTssAddressU]);
+     sd.AddressV = Address(clamp && t[kTssAddressV] == kTaddressWrap ? kTaddressClamp : t[kTssAddressV]);
+     sd.AddressW = Address(t[kTssAddressW]);
+-    sd.MipLODBias = Bits(t[kTssMipLodBias]);
++    // the title can ask past the range the hardware takes
++    sd.MipLODBias = std::clamp(Bits(t[kTssMipLodBias]), D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
+     sd.MinLOD = float(t[kTssMaxMipLevel]);
+     sd.MaxLOD = mip ? D3D12_FLOAT32_MAX : sd.MinLOD;
+     Color(t[kTssBorderColor], sd.BorderColor);
+@@ -1824,8 +2416,26 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
  
  uint32_t D3D12Backend::EnsureStageSamplers(const State& s, const DrawTextures& stages, bool clamp) {
      D3D12_SAMPLER_DESC sd[4];
@@ -3728,7 +3937,7 @@ index 16395fa..db901e0 100644
      uint64_t key = Hash(sd, sizeof(sd));
      auto it = samplers_.find(key);
      if (it != samplers_.end()) return it->second;
-@@ -1896,11 +2429,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
+@@ -1896,11 +2506,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
  }
  
  bool D3D12Backend::BindStageTexturesAndTargets(const State& s, DrawTextures& stages) {
@@ -3742,7 +3951,7 @@ index 16395fa..db901e0 100644
      // textures may have recorded copies that unbound the targets
      return BindTargets(s);
  }
-@@ -1953,7 +2486,10 @@ void D3D12Backend::KeyDepthStencil(const State& s, const Assembled& a, PsoKey& k
+@@ -1953,7 +2563,10 @@ void D3D12Backend::KeyDepthStencil(const State& s, const Assembled& a, PsoKey& k
      // and an upscaled target's pixels are smaller
      if (a.topology == Topology::Triangles && SimpleState(s, kMSolidOffsetEnable)) {
          k.zbias = int32_t(std::lround(Bits(SimpleState(s, kMDepthOffset)) * kDepth24Max / s.zscale));
@@ -3754,7 +3963,7 @@ index 16395fa..db901e0 100644
      }
  }
  
-@@ -1979,6 +2515,9 @@ void D3D12Backend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t
+@@ -1979,6 +2592,9 @@ void D3D12Backend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t
      k.has_rt = bound_rt_ != nullptr;
      k.has_ds = bound_ds_ != nullptr;
      k.rtfmt = bound_rt_ ? bound_rt_->fmt : 0;
@@ -3764,7 +3973,7 @@ index 16395fa..db901e0 100644
      KeyBlend(s, k);
      if (k.has_ds) KeyDepthStencil(s, a, k);
      KeyRasterizer(s, a, k);
-@@ -2007,10 +2546,29 @@ void FillFogConstants(const State& s, bool vertex_program, DrawConstants& c) {
+@@ -2007,10 +2623,29 @@ void FillFogConstants(const State& s, bool vertex_program, DrawConstants& c) {
      c.fog[3] = float(s.rs[kRsFogTableMode]);
  }
  
@@ -3797,7 +4006,7 @@ index 16395fa..db901e0 100644
      Color(s.rs[kRsFogColor], c.fog_color);
      c.misc[0] = float(SimpleState(s, kMAlphaRef) & 0xFF);
      c.misc[1] = SimpleState(s, kMAlphaTestEnable) ? float(Cmp(SimpleState(s, kMAlphaFunc)) - 1) : kAlphaTestAlways;
-@@ -2040,10 +2598,12 @@ void D3D12Backend::FillTexelConstants(int i, const TextureDesc& d, const DrawTex
+@@ -2040,10 +2675,12 @@ void D3D12Backend::FillTexelConstants(int i, const TextureDesc& d, const DrawTex
      c.texsize[i][3] = -0.5f / (float(d.height) * k);
      // a 3 console texel box per tap keeps the console chain's glow width and brightness
      if (stages.wide[i] > 0) {
@@ -3814,7 +4023,7 @@ index 16395fa..db901e0 100644
      }
  }
  
-@@ -2179,9 +2739,9 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const
+@@ -2179,9 +2816,9 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const
      Alloc vc = Upload(sizeof(s.vsc), 256);
      std::memcpy(vc.cpu, s.vsc.data(), sizeof(s.vsc));
      Alloc dc = Upload(sizeof(DrawConstants), 256);
@@ -3827,7 +4036,7 @@ index 16395fa..db901e0 100644
      FillFogConstants(s, sh.prog, c);
      FillCombinerConstants(s, c);
      if (ext_) ext_->Constants(reinterpret_cast<float(*)[4]>(vc.cpu), c.ext, bound_rt_, k.blend ? k.src : 1);
-@@ -2195,6 +2755,7 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const
+@@ -2195,6 +2832,7 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const
      cl_->SetGraphicsRootConstantBufferView(1, dc.gpu);
  }
  
@@ -3835,7 +4044,7 @@ index 16395fa..db901e0 100644
  void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
      for (int i = 0; i < 4; i++) {
          ID3D12Resource* res = stages.res[i];
-@@ -2213,19 +2774,63 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
+@@ -2213,19 +2851,63 @@ void D3D12Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
  constexpr int kVsConstants = 192;
  constexpr int kVsConstantBias = 96;
  
@@ -3903,7 +4112,7 @@ index 16395fa..db901e0 100644
          }
      }
      fprintf(cap_, "\n     pc");
-@@ -2246,10 +2851,90 @@ void D3D12Backend::CaptureDraw(const State& s, uint32_t prim, uint32_t count, co
+@@ -2246,10 +2928,90 @@ void D3D12Backend::CaptureDraw(const State& s, uint32_t prim, uint32_t count, co
      CaptureTextures(s, stages);
  }
  
@@ -3997,7 +4206,7 @@ index 16395fa..db901e0 100644
  }
  
  // each shader once, as translated
-@@ -2270,6 +2955,8 @@ void D3D12Backend::CaptureShaders(const State& s, const Assembled& a, const Draw
+@@ -2270,6 +3032,8 @@ void D3D12Backend::CaptureShaders(const State& s, const Assembled& a, const Draw
      CaptureShader("ps", sh.pkey, PixelHlsl(pk));
  }
  
@@ -4006,7 +4215,7 @@ index 16395fa..db901e0 100644
  D3D12_SRV_DIMENSION NullViewDimension(uint8_t kind) {
      if (kind == kTexCube) return D3D12_SRV_DIMENSION_TEXTURECUBE;
      if (kind == kTex3D) return D3D12_SRV_DIMENSION_TEXTURE3D;
-@@ -2321,24 +3008,41 @@ void D3D12Backend::SetTextureViewsAndSamplers(const State& s, const Assembled& a
+@@ -2321,24 +3085,41 @@ void D3D12Backend::SetTextureViewsAndSamplers(const State& s, const Assembled& a
  void D3D12Backend::SetViewportScissor(const State& s, uint32_t gw) {
      float W = float(bound_rt_ ? bound_rt_->w : bound_ds_->w);
      float H = float(bound_rt_ ? bound_rt_->h : bound_ds_->h);
@@ -4058,7 +4267,7 @@ index 16395fa..db901e0 100644
  void D3D12Backend::SetBlendFactorStencilRef(const State& s) {
      float bf[4];
      Color(SimpleState(s, kMBlendColor), bf);
-@@ -2354,19 +3058,39 @@ D3D_PRIMITIVE_TOPOLOGY PrimitiveTopology(const Assembled& a) {
+@@ -2354,19 +3135,39 @@ D3D_PRIMITIVE_TOPOLOGY PrimitiveTopology(const Assembled& a) {
      return a.strip ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
  }
  
@@ -4101,7 +4310,7 @@ index 16395fa..db901e0 100644
      cl_->IASetPrimitiveTopology(PrimitiveTopology(a));
      if (a.index_count) {
          uint32_t ibytes = a.index_count * (a.index16 ? 2 : 4);
-@@ -2391,11 +3115,11 @@ struct DrawEnd {
+@@ -2391,11 +3192,11 @@ struct DrawEnd {
  // Assemble, timed and counted
  bool D3D12Backend::AssembleDraw(const State& s, uint32_t prim, uint32_t start, uint32_t count,
                                  const uint8_t* indices, Assembled& a) {
@@ -4117,7 +4326,7 @@ index 16395fa..db901e0 100644
      return assembled;
  }
  
-@@ -2461,11 +3185,58 @@ void D3D12Backend::DeliverReports() {
+@@ -2461,11 +3262,60 @@ void D3D12Backend::DeliverReports() {
      }
  }
  
@@ -4174,11 +4383,13 @@ index 16395fa..db901e0 100644
      if (cap_) CapStep(s.rt);
 -    if (DepthCopy(s)) return;
 +#endif
++    // Reserve descriptors for the draw, resolves and presentation before binding anything.
++    if (CurrentFrame().srv + 64 > kSrvCount / kFrames) Submit(true);
 +    if (!s.presentation_overlay && DepthCopy(s)) return;
      DrawEnd draw_end{ext_};
      if (ext_) ext_->BeginDraw(s);
      Assembled& a = asm_;
-@@ -2503,11 +3274,13 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -2503,11 +3353,13 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      DrawConstants c{};
      UploadConstants(s, sh, k, stages, size, c);
  
@@ -4193,7 +4404,7 @@ index 16395fa..db901e0 100644
  
      // texture views and samplers, viewport and scissor, blend factor and stencil reference
      SetTextureViewsAndSamplers(s, a, stages);
-@@ -2516,15 +3289,17 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -2516,15 +3368,17 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
  
      // geometry, counted while the title runs a visibility test
      uint32_t query = BeginCountedDraw(s);
@@ -4215,7 +4426,7 @@ index 16395fa..db901e0 100644
  }
  
  // rs: the rects buffer, reused across targets
-@@ -2561,11 +3336,13 @@ void D3D12Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
+@@ -2561,11 +3415,13 @@ void D3D12Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
  void D3D12Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z,
                           uint32_t stencil) {
      PerfScope perf_clear{g_perf.clear};
@@ -4229,7 +4440,7 @@ index 16395fa..db901e0 100644
      Target* rt = (flags & kClearTarget) ? EnsureTarget(s.rt, false) : nullptr;
      Target* ds = (flags & (kClearZ | kClearStencil)) ? EnsureTarget(s.zs, true) : nullptr;
      uint32_t gw;
-@@ -2659,8 +3436,8 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
+@@ -2659,8 +3515,8 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
      Transition(dst_t.res.Get(), dst_t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), dst_t.view, rtv_inc_);
      cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
@@ -4240,7 +4451,7 @@ index 16395fa..db901e0 100644
      bool listed = l.count && l.src_rects;
      uint32_t n = listed ? l.count : 1;
      for (uint32_t i = 0; i < n; i++) {
-@@ -2669,7 +3446,7 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
+@@ -2669,7 +3525,7 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
          DrawnRect r{.x0 = 0, .y0 = 0, .x1 = whole_w, .y1 = whole_h};
          if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
          if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
@@ -4249,7 +4460,7 @@ index 16395fa..db901e0 100644
                            0, 1};
          LONG right = std::min(LONG(vp.TopLeftX + vp.Width), LONG(dst_t.w));
          LONG bottom = std::min(LONG(vp.TopLeftY + vp.Height), LONG(dst_t.h));
-@@ -2678,9 +3455,11 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
+@@ -2678,9 +3534,11 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
          cl_->RSSetViewports(1, &vp);
          cl_->RSSetScissorRects(1, &scissor);
          float uv[4] = {r.x0 / src_t.gw, r.y0 / src_t.gh, (r.x1 - r.x0) / src_t.gw, (r.y1 - r.y0) / src_t.gh};
@@ -4263,7 +4474,7 @@ index 16395fa..db901e0 100644
          Blit(src_res, src_t.fmt, uv, o);
      }
      dst_t.drawn = true;
-@@ -2694,7 +3473,8 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
+@@ -2694,7 +3552,8 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
      Transition(dst_t.res.Get(), dst_t.state, D3D12_RESOURCE_STATE_COPY_DEST);
      D3D12_TEXTURE_COPY_LOCATION dl{dst_t.res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
      D3D12_TEXTURE_COPY_LOCATION sl{src_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
@@ -4273,7 +4484,7 @@ index 16395fa..db901e0 100644
      bool listed = l.count && l.src_rects;
      uint32_t n = listed ? l.count : 1;
      for (uint32_t i = 0; i < n; i++) {
-@@ -2703,16 +3483,16 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
+@@ -2703,16 +3562,16 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
          uint32_t dy = 0;
          if (listed) {
              GuestRect r = ReadGuestRect(l.src_rects, i);
@@ -4296,7 +4507,7 @@ index 16395fa..db901e0 100644
              }
          }
          if (b.right <= b.left || b.bottom <= b.top || dx >= dst_t.w || dy >= dst_t.h) continue;
-@@ -2728,11 +3508,13 @@ void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count,
+@@ -2728,11 +3587,13 @@ void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count,
                          uint32_t dst_points) {
      PerfScope perf_copy{g_perf.copy};
      Target* src_t = FindTarget(src, false);
@@ -4310,7 +4521,7 @@ index 16395fa..db901e0 100644
      // pixels the CPU made: the copy happens in memory, textures and targets pick it up from there
      if (!src_t || !src_t->drawn) {
          if (!CopySurfaceMemory(src, dst, count, src_rects, dst_points)) {
-@@ -2746,17 +3528,23 @@ void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count,
+@@ -2746,17 +3607,23 @@ void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count,
      Target* dst_t = EnsureTarget(dst, false);
      if (!dst_t || src_t == dst_t) return;
      CopyList l{.count = count, .src_rects = src_rects, .dst_points = dst_points};
@@ -4338,7 +4549,7 @@ index 16395fa..db901e0 100644
  }
  
  void D3D12Backend::ResizeSwap() {
-@@ -2777,9 +3565,18 @@ void D3D12Backend::ResizeSwap() {
+@@ -2777,9 +3644,18 @@ void D3D12Backend::ResizeSwap() {
      bb_h_ = h;
  }
  
@@ -4358,7 +4569,7 @@ index 16395fa..db901e0 100644
      for (auto& t : cap_tex_) {
          char name[32];
          snprintf(name, sizeof(name), "tex_%08X", t.data);
-@@ -2806,6 +3603,8 @@ void D3D12Backend::StartCapture() {
+@@ -2806,6 +3682,8 @@ void D3D12Backend::StartCapture() {
      cap_sh_.clear();
  }
  
@@ -4367,7 +4578,7 @@ index 16395fa..db901e0 100644
  // ramp_ holds the red, green and blue ramps, 256 entries each
  constexpr int kRampRed = 0;
  constexpr int kRampGreen = 256;
-@@ -2833,10 +3632,10 @@ void D3D12Backend::UploadGammaRamp() {
+@@ -2833,10 +3711,10 @@ void D3D12Backend::UploadGammaRamp() {
      cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
  }
  
@@ -4382,7 +4593,7 @@ index 16395fa..db901e0 100644
      float w = float(bb_w_);
      float h = float(bb_h_);
      float vw = std::min(w, h * aspect);
-@@ -2846,15 +3645,111 @@ void D3D12Backend::BlitFrame(Target& t) {
+@@ -2846,15 +3724,111 @@ void D3D12Backend::BlitFrame(Target& t) {
      D3D12_RECT scissor{0, 0, LONG(bb_w_), LONG(bb_h_)};
      cl_->RSSetViewports(1, &vp);
      cl_->RSSetScissorRects(1, &scissor);
@@ -4496,7 +4707,7 @@ index 16395fa..db901e0 100644
      if (app::kGame.ui) app::kGame.ui(fps_);
      ImGui::Render();
      ID3D12DescriptorHeap* uh[] = {ui_heap_.Get()};
-@@ -2870,7 +3765,9 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
+@@ -2870,7 +3844,9 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
      cl_->ClearRenderTargetView(rh, black, 0, nullptr);
      cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
      bound_rt_ = bound_ds_ = nullptr;
@@ -4507,7 +4718,7 @@ index 16395fa..db901e0 100644
      RenderUi();
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
  }
-@@ -2894,14 +3791,16 @@ void D3D12Backend::ReleaseOldTextures() {
+@@ -2894,14 +3870,16 @@ void D3D12Backend::ReleaseOldTextures() {
  void D3D12Backend::ResetFrame() {
      Frame& f = CurrentFrame();
      if (f.fence && fence_->GetCompletedValue() < f.fence) {
@@ -4526,7 +4737,7 @@ index 16395fa..db901e0 100644
      cl_->Reset(f.alloc.Get(), nullptr);
      Begin();
  }
-@@ -2912,11 +3811,77 @@ void D3D12Backend::CountFps() {
+@@ -2912,11 +3890,77 @@ void D3D12Backend::CountFps() {
      double el = std::chrono::duration<double>(now - fps_t_).count();
      if (el >= 0.5) {
          fps_ = fps_n_ / el;
@@ -4604,7 +4815,7 @@ index 16395fa..db901e0 100644
  void LogPerf() {
      static PerfClock::time_point perf_start = PerfClock::now();
      static uint64_t perf_frames = 0;
-@@ -2942,11 +3907,14 @@ void LogPerf() {
+@@ -2942,11 +3986,14 @@ void LogPerf() {
               g_perf_sync_late.exchange(0) / n);
          LOGI("perf: per frame %.0f draws (%.0f raw) %.0fk verts %.1f MB upload %.1f overflow | %.0f checks %.2f MB "
               "hashed | %.1f tex uploads %.2f MB, %.1f new tex, %.1f new targets, %.1f target uploads, %.1f shrinks, "
@@ -4621,7 +4832,7 @@ index 16395fa..db901e0 100644
          g_perf = Perf{};
          perf_start = PerfClock::now();
          perf_frames = 0;
-@@ -2954,12 +3922,19 @@ void LogPerf() {
+@@ -2954,12 +4001,19 @@ void LogPerf() {
  }
  
  void D3D12Backend::Present(const Surface& front) {
@@ -4641,7 +4852,7 @@ index 16395fa..db901e0 100644
      ResizeSwap();
      Target* t = EnsureTarget(front, false);
      if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
-@@ -2971,10 +3946,10 @@ void D3D12Backend::Present(const Surface& front) {
+@@ -2971,10 +4025,10 @@ void D3D12Backend::Present(const Surface& front) {
      DrawFrame(t, bi);
      Submit(false);
      DeliverReports();
@@ -4655,12 +4866,16 @@ index 16395fa..db901e0 100644
  
      presents_++;
      presents_seen_.store(presents_);
-@@ -2982,18 +3957,46 @@ void D3D12Backend::Present(const Surface& front) {
+@@ -2982,18 +4036,50 @@ void D3D12Backend::Present(const Surface& front) {
      ReleaseOldTextures();
      ResetFrame();
      CountFps();
 -    if (diag::Perf()) LogPerf();
      ApplySettings();
++    if (auto loading = g_loading_pipelines) {
++        g_loading_pipelines = nullptr;
++        WarmLoadingPipeline(loading);
++    }
 +    // Close the current Present before LogPerf can reset its accumulator.
 +    perf_present.Finish();
 +    if (diag::Perf()) {
@@ -4707,7 +4922,7 @@ index 16395fa..db901e0 100644
          if (ext_) ext_->Reset(*this);
          bound_rt_ = bound_ds_ = nullptr;
      }
-@@ -3002,12 +4005,14 @@ void D3D12Backend::ApplySettings() {
+@@ -3002,12 +4088,14 @@ void D3D12Backend::ApplySettings() {
  // the target resolved, then shrunk with o when it is not guest sized BGRA; res null on failure
  D3D12Backend::CopySource D3D12Backend::PrepareCopySource(Target& t, const ShrinkOptions& o) {
      Resolve(t);
@@ -4725,7 +4940,7 @@ index 16395fa..db901e0 100644
      }
      return out;
  }
-@@ -3024,7 +4029,7 @@ void D3D12Backend::Sync(uint32_t data, uint32_t) {
+@@ -3024,7 +4112,7 @@ void D3D12Backend::Sync(uint32_t data, uint32_t) {
      auto it = targets_.find(TargetMapKey(data, false));
      if (it == targets_.end() || !it->second.drawn || TargetStale(data)) return;
      PerfScope perf_sync{g_perf.sync};
@@ -4734,7 +4949,7 @@ index 16395fa..db901e0 100644
      if (diag::Perf()) {
          LOG_FIRST(16, "perf: read-back of %08X (%ux%u guest, %ux%u host)", data, it->second.gw, it->second.gh,
                    it->second.w, it->second.h);
-@@ -3143,7 +4148,7 @@ void D3D12Backend::RecordLate(uint32_t data) {
+@@ -3143,7 +4231,7 @@ void D3D12Backend::RecordLate(uint32_t data) {
      if (it == targets_.end() || TargetStale(data)) return;
      Target& t = it->second;
      PerfScope perf_sync{g_perf.sync};
@@ -4743,7 +4958,7 @@ index 16395fa..db901e0 100644
      // what DeliverLate or Sync left in guest memory is no CPU write to upload back
      t.sig = MemSig(t.data, t.bytes);
      t.read.clear();
-@@ -3171,7 +4176,7 @@ ComPtr<ID3D12Resource> D3D12Backend::Shrink(ID3D12Resource* src, D3D12_RESOURCE_
+@@ -3171,7 +4259,7 @@ ComPtr<ID3D12Resource> D3D12Backend::Shrink(ID3D12Resource* src, D3D12_RESOURCE_
      cv.Format = td.Format;
      ComPtr<ID3D12Resource> down = o.into;
      D3D12_RESOURCE_STATES down_state = o.into ? o.into_state : D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -4752,7 +4967,7 @@ index 16395fa..db901e0 100644
      if (free_rtv_.empty()) return nullptr;
      if (down) {
          Transition(down.Get(), down_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-@@ -3190,14 +4195,16 @@ ComPtr<ID3D12Resource> D3D12Backend::Shrink(ID3D12Resource* src, D3D12_RESOURCE_
+@@ -3190,14 +4278,16 @@ ComPtr<ID3D12Resource> D3D12Backend::Shrink(ID3D12Resource* src, D3D12_RESOURCE_
      return down;
  }
  
@@ -4771,7 +4986,7 @@ index 16395fa..db901e0 100644
      ComPtr<ID3D12Resource> rb;
      D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
      D3D12_RESOURCE_DESC bd = BufferDesc(bytes);
-@@ -3211,13 +4218,68 @@ bool D3D12Backend::ReadBack(ID3D12Resource* res, uint32_t w, uint32_t h, std::ve
+@@ -3211,13 +4301,68 @@ bool D3D12Backend::ReadBack(ID3D12Resource* res, uint32_t w, uint32_t h, std::ve
      cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
      Flush();
      uint8_t* p = nullptr;
@@ -4843,7 +5058,7 @@ index 16395fa..db901e0 100644
  // BMP file and info header: byte offsets of the fields CapSave writes
  constexpr int kBmpHeaderBytes = 54;
  constexpr int kBmpFileSize = 2;
-@@ -3252,9 +4314,10 @@ void D3D12Backend::CapSave(const CapImage& img, const char* name) {
+@@ -3252,9 +4397,10 @@ void D3D12Backend::CapSave(const CapImage& img, const char* name) {
  }
  
  void D3D12Backend::CapSave(Target& t, const char* name) {
@@ -4856,7 +5071,7 @@ index 16395fa..db901e0 100644
  }
  
  // the frame moves to another target: save the one it leaves
-@@ -3276,11 +4339,16 @@ void D3D12Backend::CapStep(const Surface& rt) {
+@@ -3276,11 +4422,16 @@ void D3D12Backend::CapStep(const Surface& rt) {
      cap_rt_ = d;
  }
  
@@ -4874,7 +5089,7 @@ index 16395fa..db901e0 100644
  }
  
  void D3D12Backend::SetGamma(const uint8_t* ramp) {
-@@ -3290,6 +4358,75 @@ void D3D12Backend::SetGamma(const uint8_t* ramp) {
+@@ -3290,6 +4441,67 @@ void D3D12Backend::SetGamma(const uint8_t* ramp) {
  
  }  // namespace
  
@@ -4887,16 +5102,8 @@ index 16395fa..db901e0 100644
 +}
 +
 +bool ShaderCacheContains(const std::string& key) {
-+    if (key.size() != 64) return false;
-+    ShaderDigest digest{};
-+    for (size_t i = 0; i < key.size(); ++i) {
-+        const char c = key[i];
-+        unsigned n = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 16;
-+        if (n == 16) return false;
-+        digest[i / 2] |= uint8_t(n << (i % 2 ? 0 : 4));
-+    }
 +    ComPtr<ID3DBlob> code;
-+    return ReadShaderCache(digest, code);
++    return ReadShaderKey(key, code);
 +}
 +
 +std::array<BackendShaderSource, kBackendShaderCount> BackendShaderSources() {
@@ -5504,7 +5711,7 @@ index 0000000..134322d
 +
 +} // namespace gpu
 diff --git a/runtime/gpu/render_thread.cpp b/runtime/gpu/render_thread.cpp
-index def8fc5..63f5763 100644
+index def8fc5..a28e262 100644
 --- a/runtime/gpu/render_thread.cpp
 +++ b/runtime/gpu/render_thread.cpp
 @@ -41,7 +41,7 @@ constexpr uint32_t kHeaderRing = 1u << 20;  // guest memory for header copies; a
@@ -5516,7 +5723,15 @@ index def8fc5..63f5763 100644
  
  struct Cmd {
      Op op;
-@@ -76,7 +76,7 @@ std::vector<Range> StateRanges() {
+@@ -53,6 +53,7 @@ struct Cmd {
+ };
+ 
+ struct Batch {
++    LoadingPipelines loading = nullptr;
+     uint64_t id = 0;
+     std::vector<Cmd> cmds;
+     std::vector<uint8_t> bytes;
+@@ -76,7 +77,7 @@ std::vector<Range> StateRanges() {
          {At(s, &s.transforms[2]), 2 * sizeof(s.transforms[0])},
          {At(s, &s.transforms[16]), 4 * sizeof(s.transforms[0])},
          {At(s, &s.transforms[256]), sizeof(s.transforms[0])},
@@ -5525,7 +5740,7 @@ index def8fc5..63f5763 100644
      };
  }
  
-@@ -115,8 +115,13 @@ public:
+@@ -115,8 +116,13 @@ public:
      bool Init(uint32_t width, uint32_t height) override { return inner_->Init(width, height); }
  
      void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override {
@@ -5540,7 +5755,7 @@ index def8fc5..63f5763 100644
          Cmd c{Op::Draw};
          c.a = prim;
          c.b = start;
-@@ -133,11 +138,11 @@ public:
+@@ -133,11 +139,11 @@ public:
          Use(s.zs.header);
          Written(s.rt);
          if (cur_->cmds.size() >= kBatchCommands) Submit();
@@ -5554,7 +5769,7 @@ index def8fc5..63f5763 100644
          SendState(s);
          Cmd c{Op::Clear};
          c.a = count;
-@@ -153,12 +158,23 @@ public:
+@@ -153,12 +159,23 @@ public:
          Use(s.rt.header);
          Use(s.zs.header);
          if (flags & kClearTarget) Written(s.rt);
@@ -5580,7 +5795,7 @@ index def8fc5..63f5763 100644
          Cmd c{Op::Copy};
          c.a = count;
          c.b = count && src_rects ? Scratch(kernel::HostPtr(src_rects), count * 16) : 0;
-@@ -171,21 +187,22 @@ public:
+@@ -171,21 +188,25 @@ public:
          Use(src.header);
          Use(dst.header);
          Written(dst);
@@ -5592,6 +5807,9 @@ index def8fc5..63f5763 100644
 -        auto t = Clock::now();
 +        auto t = diag::Perf() ? Clock::now() : Clock::time_point{};
          Cmd c{Op::Present};
++        // Present always submits its batch. Never read guest state on the renderer.
++        cur_->loading = g_loading_pipelines;
++        g_loading_pipelines = nullptr;
          c.s1 = front;
          c.s1.header = Header(front.header);
          cur_->cmds.push_back(c);
@@ -5606,7 +5824,7 @@ index def8fc5..63f5763 100644
      }
  
      void Sync(uint32_t data, uint32_t) override { ReadBack(data, false); }
-@@ -232,6 +249,58 @@ public:
+@@ -232,6 +253,58 @@ public:
      }
  
  private:
@@ -5665,7 +5883,7 @@ index def8fc5..63f5763 100644
      Batch* NewBatch() {
          Batch* b;
          {
-@@ -257,7 +326,7 @@ private:
+@@ -257,7 +330,7 @@ private:
      void ReadBack(uint32_t data, bool late) {
          // only surfaces the GPU wrote since the last read-back hold anything newer than guest memory
          if (!written_.erase(data)) return;
@@ -5674,7 +5892,7 @@ index def8fc5..63f5763 100644
          if (diag::Perf() && logged_.insert(uint64_t(data) << 1 | (late ? 1 : 0)).second)
              LOGI("render thread: read-back of %08X for %s", data, late ? "a NOOVERWRITE lock without a finished copy" : "a lock / BlockOnResource");
          Cmd c{Op::Sync};
-@@ -307,13 +376,17 @@ private:
+@@ -307,13 +380,17 @@ private:
      }
  
      // what changed since the last command, in 64 byte pieces
@@ -5693,7 +5911,7 @@ index def8fc5..63f5763 100644
          std::array<uint32_t, 4> textures;
          for (size_t i = 0; i < 4; i++) textures[i] = Header(s.textures[i]);
          Delta(&sent_.textures, &textures, sizeof(textures));
-@@ -369,11 +442,12 @@ private:
+@@ -369,11 +446,12 @@ private:
      void Wait(uint64_t id, WaitFor kind, const char* why) {
          if (!id || done_.load() >= id) return;
          if (id >= cur_->id) id = Submit();
@@ -5707,7 +5925,7 @@ index def8fc5..63f5763 100644
          uint64_t ns = Ns(t);
          g_perf_wait_ns += ns;
          g_perf_wait_kind_ns[size_t(kind)] += ns;
-@@ -432,6 +506,12 @@ private:
+@@ -432,8 +510,18 @@ private:
              }
              case Op::Draw: inner_->Draw(state_, c.a, c.b, c.c, c.d ? data : nullptr); break;
              case Op::Clear: inner_->Clear(state_, c.a, c.size ? data : nullptr, c.b, c.c, c.f, c.d); break;
@@ -5718,9 +5936,16 @@ index def8fc5..63f5763 100644
 +                break;
 +            }
              case Op::Copy: inner_->Copy(c.s1, c.s2, c.a, c.b, c.c); break;
-             case Op::Present: inner_->Present(c.s1); break;
+-            case Op::Present: inner_->Present(c.s1); break;
++            case Op::Present:
++                g_loading_pipelines = b.loading;
++                inner_->Present(c.s1);
++                g_loading_pipelines = nullptr;
++                break;
              case Op::Sync: inner_->Sync(c.a, 0); break;
-@@ -469,6 +549,7 @@ private:
+             case Op::RecordLate: inner_->RecordLate(c.a); break;
+             case Op::Flush: inner_->Flush(); break;
+@@ -469,6 +557,7 @@ private:
      std::unordered_set<uint32_t> written_;  // surfaces drawn since their last read-back, by data address
      std::unordered_set<uint64_t> logged_;   // perf diagnostic: read-backs named once, by address and kind
      uint64_t next_id_ = 0, last_present_ = 0;
@@ -7425,7 +7650,7 @@ index 34bc1ad..b6b332d 100644
  
  // D: from a disc image instead of a folder, set before Boot
 diff --git a/runtime/kernel/files.cpp b/runtime/kernel/files.cpp
-index e34ffbb..983209a 100644
+index e34ffbb..7349481 100644
 --- a/runtime/kernel/files.cpp
 +++ b/runtime/kernel/files.cpp
 @@ -19,6 +19,7 @@ namespace {
@@ -7436,7 +7661,7 @@ index e34ffbb..983209a 100644
  constexpr char kCdRom[] = "\\DEVICE\\CDROM0";
  
  std::string Upper(std::string s) {
-@@ -72,12 +73,15 @@ struct File : Object {
+@@ -72,12 +73,16 @@ struct File : Object {
      FILE* fp = nullptr;
      const Disc::Entry* entry = nullptr;  // on the disc image instead of a host path
      bool dir = false;
@@ -7448,11 +7673,12 @@ index e34ffbb..983209a 100644
      bool listed = false;
      bool delete_on_close = false;
 +    bool read_only = false;  // optional disc overlay; host save files remain writable
++    bool can_resize = false;  // guest access rights, independent of the host stream mode
 +    bool game_media = false;
      std::mutex io;  // threads sharing a handle: seek and transfer stay together
      File() : Object(ObjType::File) {}
      ~File() override {
-@@ -107,14 +111,22 @@ void FillNetworkInfo(uint32_t out, uint64_t t, uint64_t size, bool dir) {
+@@ -107,14 +112,22 @@ void FillNetworkInfo(uint32_t out, uint64_t t, uint64_t size, bool dir) {
      W32(out + 0x30, dir ? 0x10 : 0x80);  // FILE_ATTRIBUTE_DIRECTORY or NORMAL
  }
  
@@ -7478,7 +7704,7 @@ index e34ffbb..983209a 100644
  }
  
  bool WildMatch(const std::string& pat, const std::string& s) {
-@@ -148,8 +160,9 @@ void Seek(FILE* fp, uint64_t pos) {
+@@ -148,8 +161,9 @@ void Seek(FILE* fp, uint64_t pos) {
  
  void IoStatus(uint32_t iosb, uint32_t status, uint32_t info) {
      if (!iosb) return;
@@ -7489,7 +7715,7 @@ index e34ffbb..983209a 100644
  }
  
  std::shared_ptr<File> FileFromHandle(uint32_t h) {
-@@ -190,6 +203,11 @@ std::string ReadCString(uint32_t va, size_t max) {
+@@ -190,6 +204,11 @@ std::string ReadCString(uint32_t va, size_t max) {
      return s;
  }
  
@@ -7501,7 +7727,7 @@ index e34ffbb..983209a 100644
  void MountDefaults(const std::string& game_dir, const std::string& data_dir) {
      std::lock_guard<std::mutex> lock(g_links_lock);
      fs::path d = data_dir;
-@@ -232,8 +250,13 @@ struct Target {
+@@ -232,8 +251,15 @@ struct Target {
      std::string host;                    // empty on the disc image or unmapped
      bool disc = false;                   // on the mounted disc image
      const Disc::Entry* entry = nullptr;  // there: the file or folder, null when missing
@@ -7511,11 +7737,13 @@ index e34ffbb..983209a 100644
  
 +// Data, append, EA, attributes, delete, security and generic write/all access.
 +constexpr uint32_t kMutatingFileAccess = 0x500D0116;
++// FILE_WRITE_DATA, FILE_APPEND_DATA, MAXIMUM_ALLOWED, GENERIC_ALL, GENERIC_WRITE
++constexpr uint32_t kWriteAccess = 0x52000006;
 +
  Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
      std::string p = Normalize(xbox_path);
      if (root_handle) {
-@@ -271,9 +294,23 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
+@@ -271,9 +297,23 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
      // no Xbox name holds ':', and fs::path would take "D:" as a host drive
      for (auto& part : parts)
          if (part.find(':') != std::string::npos) return {};
@@ -7542,7 +7770,7 @@ index e34ffbb..983209a 100644
  }
  
  // the disc image is read only: nothing on it is created, replaced or written
-@@ -293,6 +330,7 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
+@@ -293,6 +333,7 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
          return kFileIsADirectory;
      }
      auto f = std::make_shared<File>();
@@ -7550,7 +7778,12 @@ index e34ffbb..983209a 100644
      f->xbox = Normalize(name);
      f->entry = e;
      f->dir = e->dir;
-@@ -328,6 +366,11 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+@@ -323,11 +364,15 @@ bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out) {
+ 
+ KERNEL_EXPORT(190, NtCreateFile, 9) {
+     uint32_t handle_out = a[0], access = a[1], attrs = a[2], iosb = a[3], disposition = a[7], options = a[8];
+-    (void)access;
+     uint32_t root;
      std::string name = ObjectName(attrs, &root);
      Target t = Resolve(name, root);
      if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, disposition, options);
@@ -7562,7 +7795,7 @@ index e34ffbb..983209a 100644
      const std::string& host = t.host;
      if (host.empty()) {
          LOGW("NtCreateFile: no mapping for %s", name.c_str());
-@@ -356,9 +399,11 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+@@ -356,9 +401,11 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
              return kFileIsADirectory;
          }
          auto f = std::make_shared<File>();
@@ -7574,7 +7807,7 @@ index e34ffbb..983209a 100644
          W32(handle_out, NewHandle(f));
          IoStatus(iosb, kSuccess, info);
          return kSuccess;
-@@ -406,6 +451,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+@@ -406,6 +453,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
          IoStatus(iosb, kObjectPathNotFound, 0);
          return kObjectPathNotFound;
      }
@@ -7582,7 +7815,7 @@ index e34ffbb..983209a 100644
      FILE* fp = std::fopen(host.c_str(), mode);
      if (!fp && std::string(mode) == "r+b") fp = std::fopen(host.c_str(), "rb");  // read only media
      if (!fp) {
-@@ -414,9 +460,12 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
+@@ -414,9 +462,13 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
          return kAccessDenied;
      }
      auto f = std::make_shared<File>();
@@ -7591,11 +7824,12 @@ index e34ffbb..983209a 100644
      f->xbox = Normalize(name);
      f->fp = fp;
 +    f->read_only = t.read_only;
++    f->can_resize = (access & kWriteAccess) != 0;
 +    f->game_media = t.game_media;
      f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
      W32(handle_out, NewHandle(f));
      IoStatus(iosb, kSuccess, info);
-@@ -431,6 +480,10 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
+@@ -431,6 +483,10 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
      std::string name = ObjectName(attrs, &root);
      Target t = Resolve(name, root);
      if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
@@ -7606,7 +7840,7 @@ index e34ffbb..983209a 100644
      const std::string& host = t.host;
      std::error_code ec;
      if (host.empty() || !fs::exists(host, ec)) {
-@@ -439,22 +492,24 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
+@@ -439,22 +495,25 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
          return host.empty() ? kObjectPathNotFound : kObjectNameNotFound;
      }
      auto f = std::make_shared<File>();
@@ -7614,6 +7848,7 @@ index e34ffbb..983209a 100644
      f->host = host;
      f->xbox = Normalize(name);
 +    f->read_only = t.read_only;
++    f->can_resize = (a[1] & kWriteAccess) != 0;
 +    f->game_media = t.game_media;
      f->dir = fs::is_directory(host, ec);
      if (!f->dir) {
@@ -7635,7 +7870,7 @@ index e34ffbb..983209a 100644
  static uint32_t Finish(File& f, uint32_t status, uint32_t n, uint32_t event, uint32_t apc, uint32_t apc_ctx, uint32_t iosb) {
      IoStatus(iosb, status, n);
      SetEvent(f);
-@@ -467,30 +522,113 @@ static uint64_t Offset(File& f, uint32_t off) {
+@@ -467,30 +526,114 @@ static uint64_t Offset(File& f, uint32_t off) {
      return o >= 0 ? uint64_t(o) : f.pos;
  }
  
@@ -7654,6 +7889,7 @@ index e34ffbb..983209a 100644
 +// Caller holds File::io. Captured pages are used only by asynchronous scatter/gather.
 +static IoResult TransferBytes(File& f, uint64_t pos, uint32_t buf, uint32_t len, bool write,
 +                              uint32_t pages, const std::vector<uint32_t>* captured = nullptr) {
++    if (!f.fp && !f.entry) return {kInvalidHandle, 0};
 +    if (f.fp) Seek(f.fp, pos);
      uint32_t n = 0;
      while (n < len) {
@@ -7740,7 +7976,7 @@ index e34ffbb..983209a 100644
 +static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
 +    uint32_t h = a[0], event = a[1], apc = a[2], apc_ctx = a[3], iosb = a[4], buf = a[5], len = a[6], off = a[7];
 +    auto f = FileFromHandle(h);
-+    if (!f || (!f->fp && !f->entry)) return kInvalidHandle;
++    if (!f || f->dir) return kInvalidHandle;
 +    if (write && (f->entry || f->read_only)) return kAccessDenied;
 +    if (f->options & 0x30) {  // FILE_SYNCHRONOUS_IO_ALERT / NONALERT
 +        ResetEvent(*f);
@@ -7768,7 +8004,7 @@ index e34ffbb..983209a 100644
  }
  
  KERNEL_EXPORT(219, NtReadFile, 8) { return Transfer(a, false, 0); }
-@@ -503,39 +641,40 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
+@@ -503,39 +646,40 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
      uint32_t h = a[0], iosb = a[1], out = a[2], len = a[3], cls = a[4];
      auto f = FileFromHandle(h);
      if (!f) return kInvalidHandle;
@@ -7818,7 +8054,7 @@ index e34ffbb..983209a 100644
              IoStatus(iosb, kSuccess, 4);
              return kSuccess;
          default:
-@@ -548,7 +687,8 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
+@@ -548,7 +692,8 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
      uint32_t h = a[0], iosb = a[1], in = a[2], cls = a[4];
      auto f = FileFromHandle(h);
      if (!f) return kInvalidHandle;
@@ -7828,15 +8064,27 @@ index e34ffbb..983209a 100644
      std::error_code ec;
      switch (cls) {
          case 14:  // position
-@@ -557,7 +697,6 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
+@@ -556,12 +701,13 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
+             break;
          case 19:  // allocation: only a size below the end of file cuts it
          case 20:  // end of file
-             if (f->fp) {
+-            if (f->fp) {
 -                std::lock_guard<std::mutex> lock(f->io);
-                 std::fflush(f->fp);
-                 uint64_t size = fs::file_size(f->host, ec);
-                 if (cls == 20 || R64(in) < size) fs::resize_file(f->host, R64(in), ec);
-@@ -569,7 +708,9 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
+-                std::fflush(f->fp);
+-                uint64_t size = fs::file_size(f->host, ec);
+-                if (cls == 20 || R64(in) < size) fs::resize_file(f->host, R64(in), ec);
+-            }
++            if (!f->can_resize) return kAccessDenied;
++            if (!f->fp) return kInvalidHandle;
++            if (std::fflush(f->fp)) return kAccessDenied;
++            if (cls == 19 && R64(in) >= fs::file_size(f->host, ec) && !ec) break;
++            if (ec) return kAccessDenied;
++            fs::resize_file(f->host, R64(in), ec);
++            if (ec) return kAccessDenied;
+             break;
+         case 13:  // disposition
+             f->delete_on_close = G<uint8_t>(in) != 0;
+@@ -569,12 +715,26 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
          case 10: {  // rename: ReplaceIfExists, RootDirectory, FileName (ANSI_STRING inline)
              uint32_t root = R32(in + 4);
              std::string target = ReadAnsiString(in + 8);
@@ -7845,9 +8093,29 @@ index e34ffbb..983209a 100644
 +            if (resolved.read_only) return kAccessDenied;
 +            const std::string& host = resolved.host;
              if (host.empty()) return kObjectPathNotFound;
-             if (f->fp) std::fflush(f->fp);
-             fs::rename(f->host, host, ec);
-@@ -658,8 +799,20 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
+-            if (f->fp) std::fflush(f->fp);
+-            fs::rename(f->host, host, ec);
++            if (!G<uint8_t>(in) && host != f->host && fs::exists(host, ec)) return kObjectNameCollision;
+             if (ec) return kAccessDenied;
+-            f->host = host;
++            // The CRT denies rename while open. Hold File::io across close and
++            // reopen so pending transfers see a stable stream and guest position.
++            if (!f->dir && !f->fp) return kInvalidHandle;
++            if (f->fp && std::fflush(f->fp)) return kAccessDenied;
++            const bool failed = f->fp && std::fclose(f->fp) != 0;
++            f->fp = nullptr;
++            if (!failed) fs::rename(f->host, host, ec);
++            if (!failed && !ec) f->host = host;
++            if (!f->dir) {
++                f->fp = std::fopen(f->host.string().c_str(), "r+b");
++                if (!f->fp && !f->can_resize) f->fp = std::fopen(f->host.string().c_str(), "rb");
++                if (!f->fp) return kAccessDenied;
++            }
++            if (failed || ec) return kAccessDenied;
+             break;
+         }
+         case 4:  // basic, times and attributes are not kept
+@@ -658,8 +818,20 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
      if (len < need) return kBufferTooSmall;
      std::memset(HostPtr(out), 0, need);
      // times, sizes and attributes sit at the same place
@@ -7870,7 +8138,7 @@ index e34ffbb..983209a 100644
      // FILE_DIRECTORY_INFORMATION has EndOfFile before AllocationSize, the reverse of the network info
      W32(out + 0x38, R32(out + 8 + 0x30));
      uint64_t alloc = R64(out + 8 + 0x20), eof = R64(out + 8 + 0x28);
-@@ -681,12 +834,14 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
+@@ -681,20 +853,24 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
          return kObjectNameNotFound;
      }
      if (t.disc) FillNetworkInfo(a[1], *t.entry);
@@ -7887,11 +8155,48 @@ index e34ffbb..983209a 100644
      std::error_code ec;
      if (host.empty() || !fs::remove(host, ec)) return kObjectNameNotFound;
      return kSuccess;
+ }
+ 
+ KERNEL_EXPORT(198, NtFlushBuffersFile, 2) {
+-    if (auto f = FileFromHandle(a[0]))
+-        if (f->fp) std::fflush(f->fp);
++    if (auto f = FileFromHandle(a[0])) {
++        std::lock_guard<std::mutex> lock(f->io);
++        if (f->fp && std::fflush(f->fp)) return kAccessDenied;
++    }
+     IoStatus(a[1], kSuccess, 0);
+     return kSuccess;
+ }
 diff --git a/runtime/kernel/kernel.h b/runtime/kernel/kernel.h
-index 6e12a39..e55041f 100644
+index 6e12a39..8272dde 100644
 --- a/runtime/kernel/kernel.h
 +++ b/runtime/kernel/kernel.h
-@@ -139,6 +139,9 @@ int32_t ReleaseMutant(Object& o, uint32_t& status);
+@@ -102,6 +102,8 @@ inline uint32_t CallGuest(X86Context& ctx, uint32_t fn, std::initializer_list<ui
+ // objects
+ enum class ObjType : uint8_t { Event, Semaphore, Mutant, Timer, Thread, File, SymLink, Device, Queue, Other };
+ 
++struct Waiter;
++
+ struct Object {
+     ObjType type;
+     uint32_t guest = 0;  // body in guest memory, dispatcher header first for waitables
+@@ -111,6 +113,7 @@ struct Object {
+     bool notification = false;  // manual reset event or notification timer
+     uint32_t owner = 0;         // mutant owner thread
+     uint32_t recursion = 0;
++    std::vector<Waiter*> waiters;  // in dispatch order, protected by DispatchLock
+     std::string name;
+     explicit Object(ObjType t) : type(t) {}
+     virtual ~Object() = default;
+@@ -128,7 +131,6 @@ void AddNamed(const std::string& name, ObjectRef obj);
+ 
+ // dispatcher
+ std::mutex& DispatchLock();
+-void SignalChanged();  // wakes every waiter, caller holds the lock
+ void SetSignal(Object& o, int32_t v);
+ uint32_t Wait(const std::vector<ObjectRef>& objs, bool wait_all, int64_t timeout_100ns, bool alertable);
+ int32_t SetEvent(Object& o);
+@@ -139,6 +141,9 @@ int32_t ReleaseMutant(Object& o, uint32_t& status);
  int64_t Now100ns();                           // system time, 100 ns since 1601
  int64_t ToDeadline(int64_t due_100ns);        // relative or absolute to a steady clock deadline in ns
  void QueueDpc(uint32_t dpc, uint32_t arg1, uint32_t arg2);
@@ -7901,7 +8206,21 @@ index 6e12a39..e55041f 100644
  struct Thread;
  // apc_routine runs on apc_thread with (apc_context, due low, due high) each time the timer fires
  void SetTimer(ObjectRef timer, int64_t due, int32_t period_ms, uint32_t dpc, std::shared_ptr<Thread> apc_thread = nullptr,
-@@ -180,6 +183,8 @@ std::vector<ThreadRef> Threads();
+@@ -153,6 +158,7 @@ struct Thread : Object {
+     int priority = 0;
+     std::atomic<int> suspend{0};
+     std::mutex apc_lock;
++    Waiter* alertable_wait = nullptr;  // protected by DispatchLock
+     std::deque<std::array<uint32_t, 4>> apcs;  // routine, arg1, arg2, arg3
+     std::condition_variable resume_cv;
+     X86Context* ctx = nullptr;
+@@ -175,11 +181,14 @@ void Resume(Thread& t);
+ uint32_t Suspend(Thread& t);  // previous count; another thread stops at its next kernel wait, delay or yield
+ void SuspendPoint();           // blocks the current thread while it is suspended
+ bool RunApcs(Thread& t);
++void NotifyApc(Thread& t);  // caller holds DispatchLock
+ void QueueApc(Thread& t, uint32_t routine, uint32_t a1, uint32_t a2, uint32_t a3);
+ std::vector<ThreadRef> Threads();
  
  // files
  void MountDefaults(const std::string& game_dir, const std::string& data_dir);
@@ -7911,22 +8230,23 @@ index 6e12a39..e55041f 100644
  bool DeleteSymbolicLink(const std::string& link);
  std::string QuerySymbolicLink(const std::string& link);
 diff --git a/runtime/kernel/objects.cpp b/runtime/kernel/objects.cpp
-index c57c57c..9a57433 100644
+index c57c57c..e96fd63 100644
 --- a/runtime/kernel/objects.cpp
 +++ b/runtime/kernel/objects.cpp
-@@ -12,6 +12,11 @@ namespace {
- std::mutex g_dispatch;
- std::condition_variable g_cv;
+@@ -10,7 +10,11 @@ namespace kernel {
+ namespace {
  
+ std::mutex g_dispatch;
+-std::condition_variable g_cv;
++
 +// The single-processor guest uses raised IRQL instead of a spin lock for some
 +// DPC-owned state. Separate from dispatcher/queue locks, which callbacks may use.
 +std::recursive_mutex g_irql_execution;
 +thread_local uint32_t t_dpc_depth = 0;
-+
+ 
  std::mutex g_handles_lock;
  std::unordered_map<uint32_t, ObjectRef> g_handles;
- uint32_t g_next_handle = 0x1000;
-@@ -30,6 +35,32 @@ std::unordered_map<std::string, std::weak_ptr<Object>> g_names;
+@@ -30,8 +34,33 @@ std::unordered_map<std::string, std::weak_ptr<Object>> g_names;
  
  }  // namespace
  
@@ -7957,9 +8277,158 @@ index c57c57c..9a57433 100644
 +}
 +
  std::mutex& DispatchLock() { return g_dispatch; }
- void SignalChanged() { g_cv.notify_all(); }
+-void SignalChanged() { g_cv.notify_all(); }
  
-@@ -330,10 +361,7 @@ void RunDpcs(X86Context& ctx) {
+ uint32_t NewHandle(ObjectRef obj) {
+     std::lock_guard<std::mutex> lock(g_handles_lock);
+@@ -187,27 +216,69 @@ int64_t ToDeadline(int64_t due) {
+     return now + std::max<int64_t>(rel, 0) * 100;
+ }
+ 
++// One registration per blocked wait. All links and result transfers are protected
++// by g_dispatch, including removal before a guest APC can reenter Wait.
++struct Waiter {
++    const std::vector<ObjectRef>& objs;
++    bool wait_all;
++    uint32_t me;
++    Thread* alertable;
++    std::condition_variable cv;
++    bool queued = false, done = false;
++    uint32_t result = kWait0;
++
++    void Add() {
++        if (queued) return;
++        queued = true;
++        for (auto& o : objs)
++            if (o) o->waiters.push_back(this);
++        if (alertable) alertable->alertable_wait = this;
++    }
++    void Remove() {
++        if (!queued) return;
++        for (auto& o : objs)
++            if (o) std::erase(o->waiters, this);
++        if (alertable) alertable->alertable_wait = nullptr;
++        queued = false;
++    }
++    ~Waiter() { Remove(); }
++
++    bool TryEnd() {
++        if (done) return true;
++        auto ready = [&](const ObjectRef& o) { return o && Satisfied(*o, me); };
++        if (wait_all) {
++            if (!std::all_of(objs.begin(), objs.end(), ready)) return false;
++            for (auto& o : objs) Consume(*o, me);
++        } else {
++            auto it = std::find_if(objs.begin(), objs.end(), ready);
++            if (it == objs.end()) return false;
++            Consume(**it, me);
++            result = kWait0 + uint32_t(it - objs.begin());
++        }
++        done = true;
++        return true;
++    }
++};
++
++// Reserve signals for the oldest eligible waiters before a new caller can take them.
++static void Wake(Object& o) {
++    for (Waiter* w : o.waiters)
++        if (!w->done && w->TryEnd()) w->cv.notify_one();
++}
++
++void NotifyApc(Thread& t) {
++    if (t.alertable_wait) t.alertable_wait->cv.notify_one();
++}
++
+ static uint32_t WaitFor(const std::vector<ObjectRef>& objs, bool wait_all, int64_t timeout, bool alertable) {
+     using namespace std::chrono;
+     Thread* self = Current();
+-    uint32_t me = Me();
+     bool infinite = timeout == INT64_MAX;
+     int64_t deadline = infinite ? 0 : ToDeadline(timeout);
+     std::unique_lock<std::mutex> lock(g_dispatch);
++    Waiter wait{objs, wait_all, Me(), alertable ? self : nullptr};
+     for (;;) {
+-        if (wait_all) {
+-            bool all = std::all_of(objs.begin(), objs.end(), [&](const ObjectRef& o) { return o && Satisfied(*o, me); });
+-            if (all) {
+-                for (auto& o : objs) Consume(*o, me);
+-                return kWait0;
+-            }
+-        } else {
+-            for (size_t i = 0; i < objs.size(); i++)
+-                if (objs[i] && Satisfied(*objs[i], me)) {
+-                    Consume(*objs[i], me);
+-                    return kWait0 + uint32_t(i);
+-                }
+-        }
++        if (wait.TryEnd()) return wait.result;
+         if (alertable && self) {
+             bool pending;
+             {
+@@ -215,6 +286,7 @@ static uint32_t WaitFor(const std::vector<ObjectRef>& objs, bool wait_all, int64
+                 pending = !self->apcs.empty();
+             }
+             if (pending) {
++                wait.Remove();
+                 lock.unlock();
+                 RunApcs(*self);
+                 return kUserApc;
+@@ -224,9 +296,11 @@ static uint32_t WaitFor(const std::vector<ObjectRef>& objs, bool wait_all, int64
+             int64_t now = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+             if (now >= deadline) return kTimeout;
+             // bounded so alertable waits notice new APCs
+-            g_cv.wait_for(lock, nanoseconds(std::min<int64_t>(deadline - now, 50000000)));
++            wait.Add();
++            wait.cv.wait_for(lock, nanoseconds(std::min<int64_t>(deadline - now, 50000000)));
+         } else {
+-            g_cv.wait_for(lock, milliseconds(50));
++            wait.Add();
++            wait.cv.wait_for(lock, milliseconds(50));
+         }
+     }
+ }
+@@ -242,7 +316,7 @@ int32_t SetEvent(Object& o) {
+     std::lock_guard<std::mutex> lock(g_dispatch);
+     int32_t old = o.signal;
+     SetSignal(o, 1);
+-    g_cv.notify_all();
++    Wake(o);
+     return old;
+ }
+ 
+@@ -254,11 +328,11 @@ int32_t ResetEvent(Object& o) {
+ }
+ 
+ int32_t PulseEvent(Object& o) {
+-    // waiters already blocked cannot be told apart here, so a pulse behaves like set for one pass
+     std::lock_guard<std::mutex> lock(g_dispatch);
+     int32_t old = o.signal;
+     SetSignal(o, 1);
+-    g_cv.notify_all();
++    Wake(o);
++    SetSignal(o, 0);
+     return old;
+ }
+ 
+@@ -271,7 +345,7 @@ int32_t ReleaseSemaphore(Object& o, int32_t count, uint32_t& status) {
+     }
+     SetSignal(o, old + count);
+     status = kSuccess;
+-    g_cv.notify_all();
++    Wake(o);
+     return old;
+ }
+ 
+@@ -286,7 +360,7 @@ int32_t ReleaseMutant(Object& o, uint32_t& status) {
+     if (--o.recursion == 0) {
+         o.owner = 0;
+         SetSignal(o, 1);
+-        g_cv.notify_all();
++        Wake(o);
+     }
+     status = kSuccess;
+     return old;
+@@ -330,10 +404,7 @@ void RunDpcs(X86Context& ctx) {
              d = g_dpcs.front();
              g_dpcs.pop_front();
          }
@@ -7971,11 +8440,31 @@ index c57c57c..9a57433 100644
      }
  }
  
+@@ -369,7 +440,7 @@ static void TimerLoop() {
+         {
+             std::lock_guard<std::mutex> dl(g_dispatch);
+             SetSignal(*e.timer, 1);
+-            g_cv.notify_all();
++            Wake(*e.timer);
+         }
+         if (e.dpc) QueueDpc(e.dpc, uint32_t(Now100ns()), uint32_t(Now100ns() >> 32));
+         if (auto t = e.apc_thread.lock(); t && e.apc_routine)
 diff --git a/runtime/kernel/threads.cpp b/runtime/kernel/threads.cpp
-index 56fadb8..fe61555 100644
+index 56fadb8..add7a48 100644
 --- a/runtime/kernel/threads.cpp
 +++ b/runtime/kernel/threads.cpp
-@@ -234,6 +234,8 @@ void SuspendPoint() {
+@@ -76,9 +76,7 @@ void Unregister(Thread* t) {
+ 
+ void MarkExited(Thread& t, uint32_t code) {
+     t.exit_code = code;
+-    std::lock_guard<std::mutex> lock(DispatchLock());
+-    SetSignal(t, 1);
+-    SignalChanged();
++    SetEvent(t);  // thread objects stay signalled after exit
+ }
+ 
+ void NameHostThread(const char* name) {
+@@ -234,9 +232,11 @@ void SuspendPoint() {
  }
  
  void QueueApc(Thread& t, uint32_t routine, uint32_t a1, uint32_t a2, uint32_t a3) {
@@ -7983,7 +8472,11 @@ index 56fadb8..fe61555 100644
 +    std::lock_guard<std::mutex> dispatch(DispatchLock());
      std::lock_guard<std::mutex> lock(t.apc_lock);
      t.apcs.push_back({routine, a1, a2, a3});
-     SignalChanged();
+-    SignalChanged();
++    NotifyApc(t);
+ }
+ 
+ bool RunApcs(Thread& t) {
 diff --git a/runtime/kernel/xbe_online_des.h b/runtime/kernel/xbe_online_des.h
 new file mode 100644
 index 0000000..387307a
@@ -8442,7 +8935,7 @@ index 86cf14a..b3cd758 100644
  
  }  // namespace kernel
 diff --git a/runtime/xdk/d3d8.cpp b/runtime/xdk/d3d8.cpp
-index cb38363..077a2d3 100644
+index cb38363..7008af8 100644
 --- a/runtime/xdk/d3d8.cpp
 +++ b/runtime/xdk/d3d8.cpp
 @@ -39,6 +39,10 @@ using namespace kernel;
@@ -8607,7 +9100,15 @@ index cb38363..077a2d3 100644
      return 0;
  }
  HLE_STDCALL(D3DDevice_SetFlickerFilter, 1) { return 0; }
-@@ -445,6 +512,7 @@ HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
+@@ -437,6 +504,7 @@ HLE_STDCALL(D3DDevice_FlushVertexCache, 0) { return 0; }
+ HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
+     uint8_t ramp[768];
+     std::memcpy(ramp, HostPtr(a[1]), 768);
++    std::lock_guard<std::recursive_mutex> lock(g_lock);
+     if (g_backend) g_backend->SetGamma(ramp);
+     return 0;
+ }
+@@ -445,6 +513,7 @@ HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
  
  HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -8615,7 +9116,7 @@ index cb38363..077a2d3 100644
      uint32_t rt = a[0] ? a[0] : Dev(kDevRenderTarget), zs = a[1];
      AddRef(ctx, rt);
      uint32_t old_rt = Dev(kDevRenderTarget), old_zs = Dev(kDevDepth);
-@@ -541,6 +609,7 @@ HLE_STDCALL(D3DDevice_CopyRects, 5) {
+@@ -541,6 +610,7 @@ HLE_STDCALL(D3DDevice_CopyRects, 5) {
  
  HLE_STDCALL(D3DDevice_SetViewport, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -8623,7 +9124,7 @@ index cb38363..077a2d3 100644
      uint32_t v = a[0];
      g_state.viewport = {R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20)};
      g_state.scissor_count = 0;
-@@ -556,6 +625,8 @@ HLE_STDCALL(D3DDevice_SetScissors, 3) {
+@@ -556,6 +626,8 @@ HLE_STDCALL(D3DDevice_SetScissors, 3) {
  }
  
  HLE_STDCALL(D3DDevice_SetScreenSpaceOffset, 2) {
@@ -8632,7 +9133,7 @@ index cb38363..077a2d3 100644
      g_state.ss_offset_x = ArgF(a, 0);
      g_state.ss_offset_y = ArgF(a, 1);
      UpdateViewportConstants();
-@@ -748,6 +819,101 @@ HLE_STDCALL(D3DDevice_SetIndices, 2) {
+@@ -748,6 +820,101 @@ HLE_STDCALL(D3DDevice_SetIndices, 2) {
  
  // shaders
  
@@ -8734,7 +9235,7 @@ index cb38363..077a2d3 100644
  HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
      uint32_t decl = a[0], func = a[1], out = a[2];
-@@ -802,66 +968,169 @@ HLE_STDCALL(D3DDevice_GetVertexShaderFunction, 3) {
+@@ -802,66 +969,169 @@ HLE_STDCALL(D3DDevice_GetVertexShaderFunction, 3) {
  HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
      uint32_t h = a[0];
@@ -8927,7 +9428,7 @@ index cb38363..077a2d3 100644
      ps->handle = rec;
      g_ps[rec] = ps;
      W32(a[1], rec);
-@@ -870,32 +1139,30 @@ HLE_STDCALL(D3DDevice_CreatePixelShader, 2) {
+@@ -870,32 +1140,30 @@ HLE_STDCALL(D3DDevice_CreatePixelShader, 2) {
  
  HLE_STDCALL(D3DDevice_DeletePixelShader, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -8975,7 +9476,7 @@ index cb38363..077a2d3 100644
      // the definition loads the combiner state like the XDK pushes it
      const uint32_t* d = g_state.ps->def;
      auto put = [&](uint32_t method, uint32_t v) { g_state.simple[method >> 2] = v; };
-@@ -929,10 +1196,18 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
+@@ -929,10 +1197,18 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
  
  // drawing
  
@@ -8994,7 +9495,7 @@ index cb38363..077a2d3 100644
      if (g_backend) g_backend->Draw(g_state, a[0], a[1], a[2], nullptr);
      return 0;
  }
-@@ -941,6 +1216,8 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
+@@ -941,6 +1217,8 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
      Walk(Dev(kDevPush));
      SyncDeferred();
@@ -9003,7 +9504,7 @@ index cb38363..077a2d3 100644
      const uint8_t* indices = a[2] ? static_cast<const uint8_t*>(HostPtr(a[2])) : nullptr;
      if (g_backend) g_backend->Draw(g_state, a[0], 0, a[1], indices);
      return 0;
-@@ -974,11 +1251,13 @@ uint32_t UpVertices(const void* src, uint32_t bytes) {
+@@ -974,11 +1252,13 @@ uint32_t UpVertices(const void* src, uint32_t bytes) {
      return g_up_header;
  }
  
@@ -9018,7 +9519,7 @@ index cb38363..077a2d3 100644
      g_backend->Draw(g_state, prim, 0, count, nullptr);
      g_state.streams[0] = stream;
  }
-@@ -1001,6 +1280,34 @@ uint32_t g_im_prim = 0, g_im_mask = 0;  // open primitive, slots it wrote
+@@ -1001,6 +1281,34 @@ uint32_t g_im_prim = 0, g_im_mask = 0;  // open primitive, slots it wrote
  float g_im_attr[64];                    // 16 slots of x y z w
  std::vector<float> g_im_vertices;       // every slot per vertex
  
@@ -9053,7 +9554,7 @@ index cb38363..077a2d3 100644
  // visibility tests: depth passing pixels are counted while enabled, a report gets the count since the clear,
  // at a physical address in the first 16 MB
  void ApplyVisibilityMethod(uint32_t m, uint32_t v) {
-@@ -1050,16 +1357,19 @@ void EndPrimitive() {
+@@ -1050,16 +1358,19 @@ void EndPrimitive() {
  }
  
  // reads the commands pushed since the last call: vertex data between a begin and an end is drawn, visibility tests
@@ -9076,7 +9577,7 @@ index cb38363..077a2d3 100644
              float f, *a = g_im_attr;
              bool last = true;  // the slot's last component
              std::memcpy(&f, &v, 4);
-@@ -1101,7 +1411,7 @@ void Walk(uint32_t end) {
+@@ -1101,7 +1412,7 @@ void Walk(uint32_t end) {
              if (a == g_im_attr && last) g_im_vertices.insert(g_im_vertices.end(), g_im_attr, g_im_attr + 64);
          }
      }
@@ -9085,7 +9586,7 @@ index cb38363..077a2d3 100644
  }
  }  // namespace
  }  // namespace d3d
-@@ -1109,7 +1419,8 @@ void Walk(uint32_t end) {
+@@ -1109,7 +1420,8 @@ void Walk(uint32_t end) {
  HLE_STDCALL(D3DDevice_DrawVerticesUP, 4) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
      Walk(Dev(kDevPush));
@@ -9095,7 +9596,7 @@ index cb38363..077a2d3 100644
      return 0;
  }
  
-@@ -1136,6 +1447,7 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
+@@ -1136,6 +1448,7 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
          }
          for (uint32_t i = 0; i < n; i++, p += 4) {
              uint32_t m = head & 0x40000000 ? method : method + i * 4, v = R32(p);
@@ -9103,7 +9604,7 @@ index cb38363..077a2d3 100644
              ApplyVisibilityMethod(m, v);
              if (m == kInlineArray) {
                  if (prim) vertices.push_back(v);
-@@ -1146,7 +1458,9 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
+@@ -1146,7 +1459,9 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
                  vertices.clear();
              } else if (prim) {
                  uint32_t stride = VertexBytes(), bytes = uint32_t(vertices.size()) * 4;
@@ -9126,7 +9627,7 @@ index 977d028..82d03db 100644
  
  }  // namespace d3d
 diff --git a/runtime/xdk/dsound.cpp b/runtime/xdk/dsound.cpp
-index 05977b5..cfa607d 100644
+index 05977b5..91336c5 100644
 --- a/runtime/xdk/dsound.cpp
 +++ b/runtime/xdk/dsound.cpp
 @@ -1,14 +1,20 @@
@@ -9241,7 +9742,7 @@ index 05977b5..cfa607d 100644
  
  namespace {
  
-@@ -100,14 +183,45 @@ struct Voice {
+@@ -100,14 +183,78 @@ struct Voice {
      uint32_t owned = 0;  // memory the library made for the buffer
      bool playing = false, looping = false, paused = false;
      bool sync = false;  // held until IDirectSound_SynchPlayback
@@ -9272,6 +9773,39 @@ index 05977b5..cfa607d 100644
 +    double applied_step = 1.0;
 +    // Requested LFO fields: delay enabled, delay, delta, scales at descriptor C/10/14.
 +    std::array<std::array<uint32_t, 6>, 2> requested_lfo = {};
++    struct PitchMotion {
++        uint32_t waited[2]{}, phase[2]{}, frame = 0;
++        double speed = 0, target = 0, glide = 1;
++    } motion;
++    double PitchStep() {
++        const auto& first = requested_lfo[0];
++        // A rejected mixed-effect request must not apply its pitch component.
++        const bool enabled = first[3] && !first[4] && !first[5];
++        if (!enabled && !requested_lfo[1][3]) return applied_step;
++        // XboxXBERecomp voice_lfo.h: two triangle waves tick once per 32 output
++        // samples. Keep their phase and the pitch glide across mixer callbacks.
++        if (!motion.frame) {
++            double pitch = applied_pitch;
++            for (unsigned i = 0; i < 2; ++i) {
++                if (!i && !enabled) continue;
++                const auto& lfo = requested_lfo[i];
++                if (motion.waited[i] < lfo[1]) {
++                    ++motion.waited[i];
++                    continue;
++                }
++                motion.phase[i] += lfo[2];
++                double wave = 1 - std::abs(double((motion.phase[i] + 0x4000) & 0xFFFF) / 0x4000 - 2);
++                pitch += 32 * int8_t(lfo[3]) * wave;
++            }
++            motion.target = std::floor(std::exp2(pitch / 4096) * 65536) / 65536;
++            if (!motion.speed) motion.speed = motion.target;
++            motion.glide = std::pow(motion.target / motion.speed, 1.0 / 32);
++        }
++        double step = motion.speed;
++        motion.frame = (motion.frame + 1) & 31;
++        motion.speed = motion.frame ? motion.speed * motion.glide : motion.target;
++        return step;
++    }
 +    std::array<std::array<uint32_t, 10>, 2> envelope = {};
 +    uint8_t amplitude_phase = 0, amplitude_frame = 0;
 +    uint16_t amplitude_count = 0;
@@ -9288,7 +9822,7 @@ index 05977b5..cfa607d 100644
      uint8_t nbins = 0, bin[8] = {};
      int32_t bin_mb[32] = {};  // by mix bin
      std::vector<float> curve;  // rolloff
-@@ -117,6 +231,15 @@ struct Voice {
+@@ -117,6 +264,15 @@ struct Voice {
      // ADPCM block cache
      int64_t block = -1;
      int16_t decoded[65 * 8];
@@ -9304,7 +9838,7 @@ index 05977b5..cfa607d 100644
  };
  
  struct Done {
-@@ -135,7 +258,303 @@ std::atomic<int64_t> g_pumped{0};          // the last DirectSoundDoWork, steady
+@@ -135,7 +291,304 @@ std::atomic<int64_t> g_pumped{0};          // the last DirectSoundDoWork, steady
  bool g_started = false;
  uint32_t g_ds = 0;
  
@@ -9393,11 +9927,11 @@ index 05977b5..cfa607d 100644
 +        data[4] = bytes[0x10];
 +        data[5] = bytes[0x14];
 +    }
-+    // shortcut: Retain requested parameters; oscillator synthesis needs verified waveform/timing evidence.
-+    if (data[3] || (!selector && (data[4] || data[5]))) {
++    // Keep the original short pitch-only descriptor. Cutoff and gain are separate effects.
++    if (!selector && (data[4] || data[5])) {
 +        static std::atomic<unsigned> warnings{0};
 +        if (warnings.fetch_add(1, std::memory_order_relaxed) < 32)
-+            LOGR("dsound warning: voice %08X LFO selector=%u delay=%u delta=%u scales=%02X/%02X/%02X requested; synthesis unsupported, returning E_NOTIMPL",
++            LOGR("dsound warning: voice %08X LFO selector=%u delay=%u delta=%u scales=%02X/%02X/%02X requested; cutoff/volume unsupported, returning E_NOTIMPL",
 +                 v.obj, selector, data[1], data[2], data[3], data[4], data[5]);
 +        return 0x80004001u;
 +    }
@@ -9432,6 +9966,7 @@ index 05977b5..cfa607d 100644
 +}
 +
 +void StartAmplitude(Voice& v) {
++    v.motion = {};
 +    const auto& data = v.envelope[1];
 +    v.amplitude_phase = uint8_t(data[1]);
 +    v.amplitude_count = uint16_t((data[1] == 1 ? data[2] : data[1] == 3 ? data[4] : 0) * 16);
@@ -9609,7 +10144,7 @@ index 05977b5..cfa607d 100644
  
  uint32_t FramesOf(const Voice& v, uint32_t bytes) {
      if (v.tag == 0x69) return bytes / (36u * v.channels) * 64;  // WAVE_FORMAT_XBOX_ADPCM
-@@ -203,12 +622,22 @@ void Complete(Voice& v, Packet& pk, uint32_t status) {
+@@ -203,12 +656,22 @@ void Complete(Voice& v, Packet& pk, uint32_t status) {
      }
  }
  
@@ -9633,7 +10168,7 @@ index 05977b5..cfa607d 100644
      uint32_t per = std::max<uint32_t>(n / voices, 2), step = v.channels == 1 ? 1 : 2;
      bool speakers = false;
      for (uint32_t s = 0; s < n; s++) speakers |= bin[s] < 10 && bin[s] != 3;
-@@ -216,14 +645,14 @@ void Levels(Voice& v, float g[2][2]) {
+@@ -216,14 +679,14 @@ void Levels(Voice& v, float g[2][2]) {
          g[c][0] = g[c][1] = 0;
          for (uint32_t s = c; c < v.channels && s < per && s < n; s += step) {
              uint32_t b = bin[s];
@@ -9651,7 +10186,7 @@ index 05977b5..cfa607d 100644
      bool rel = v.mode == 1;  // the position is already in listener space
      float d[3] = {v.p[0], v.p[1], v.p[2]};
      for (int i = 0; i < 3 && !rel; i++) d[i] -= g_listener[i];
-@@ -248,24 +677,196 @@ void Levels(Voice& v, float g[2][2]) {
+@@ -248,24 +711,195 @@ void Levels(Voice& v, float g[2][2]) {
      }
  }
  
@@ -9844,7 +10379,6 @@ index 05977b5..cfa607d 100644
 +        if (surround || v.output) OutputLevels(v, sound_output, spatial);
          uint32_t base = v.data + v.play_start;
 -        double step = double(v.freq ? v.freq : v.rate) / audio::kRate;
-+        double step = v.applied_step;
          for (uint32_t i = 0; i < frames; i++) {
              uint32_t f = uint32_t(v.pos);
              float a, b, a1, b1;  // this frame and the next, interpolated between
@@ -9852,14 +10386,17 @@ index 05977b5..cfa607d 100644
              if (v.stream) {
                  while (!v.packets.empty() && f >= FramesOf(v, v.packets.front().size)) {
                      Packet pk = v.packets.front();
-@@ -276,17 +877,22 @@ void Render(float* out, uint32_t frames) {
+@@ -276,17 +910,25 @@ void Render(float* out, uint32_t frames) {
                      f = uint32_t(v.pos);
                  }
                  if (v.packets.empty()) {
 +                    if (trace && i < traced) trace->empty += traced - i;
                      v.pos = 0;
                      if (v.ending) Deactivate(v);
-+                    else for (uint32_t silent = i; silent < frames; silent++) Amplitude(v);
++                    else for (uint32_t silent = i; silent < frames; silent++) {
++                        Amplitude(v);
++                        v.PitchStep();
++                    }
                      break;
                  }
                  Packet& pk = v.packets.front();
@@ -9875,7 +10412,7 @@ index 05977b5..cfa607d 100644
                      a1 = Sample(v, v.packets[1].data, 0, 0);
                      b1 = Sample(v, v.packets[1].data, 0, 1);
                  } else {
-@@ -298,6 +904,7 @@ void Render(float* out, uint32_t frames) {
+@@ -298,6 +940,7 @@ void Render(float* out, uint32_t frames) {
                  uint32_t end = FramesOf(v, v.looping ? v.loop_start + v.loop_len : v.play_len);
                  if (f >= end) {
                      if (!v.looping || end <= start) {
@@ -9883,7 +10420,7 @@ index 05977b5..cfa607d 100644
                          v.playing = false;
                          v.pos = 0;
                          break;
-@@ -305,22 +912,55 @@ void Render(float* out, uint32_t frames) {
+@@ -305,22 +948,55 @@ void Render(float* out, uint32_t frames) {
                      v.pos = start + std::fmod(v.pos - start, double(end - start));
                      f = uint32_t(v.pos);
                  }
@@ -9904,6 +10441,7 @@ index 05977b5..cfa607d 100644
              b += (b1 - b) * t;
 -            out[i * 2] += a * g[0][0] + b * g[1][0];
 -            out[i * 2 + 1] += a * g[0][1] + b * g[1][1];
+-            v.pos += step;
 +            float amplitude = Amplitude(v);
 +            if (surround || v.output) {
 +                for (unsigned c = 0; c < std::min<unsigned>(v.channels, 8); ++c) {
@@ -9933,7 +10471,7 @@ index 05977b5..cfa607d 100644
 +                if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(left) || !std::isfinite(right) || !std::isfinite(amplitude))
 +                    ++trace->nonfinite;
 +            }
-             v.pos += step;
++            v.pos += v.PitchStep();
          }
 +        if (trace && trace->frames == audio::kRate * 2) FinishTrace(v, "window");
      }
@@ -9943,7 +10481,7 @@ index 05977b5..cfa607d 100644
  }
  
  int64_t NowMs() {
-@@ -366,30 +1006,55 @@ void ReadFormat(Voice& v, uint32_t wfx) {
+@@ -366,30 +1042,55 @@ void ReadFormat(Voice& v, uint32_t wfx) {
  
  // DSMIXBINS: the voice's bins and their volumes
  void SetBins(Voice& v, uint32_t mixbins) {
@@ -10009,7 +10547,7 @@ index 05977b5..cfa607d 100644
      std::lock_guard<std::recursive_mutex> lock(g_lock);
      Start();
      uint32_t obj = mem::AllocSystem(0x40);
-@@ -399,8 +1064,7 @@ uint32_t NewBuffer(uint32_t desc, uint32_t out) {
+@@ -399,8 +1100,7 @@ uint32_t NewBuffer(uint32_t desc, uint32_t out) {
      uint32_t flags = R32(desc + 4), bytes = R32(desc + 8);  // DSBUFFERDESC: size, flags, bytes, format, mix bins
      ReadFormat(v, R32(desc + 12));
      SetBins(v, R32(desc + 16));
@@ -10019,7 +10557,7 @@ index 05977b5..cfa607d 100644
      if (bytes) {
          v.data = v.owned = mem::AllocContiguous(bytes, 0, 0xFFFFFFFF, 4);
          v.bytes = v.play_len = v.loop_len = bytes;
-@@ -417,10 +1081,30 @@ float F32(uint32_t v) {
+@@ -417,10 +1117,30 @@ float F32(uint32_t v) {
  
  }  // namespace
  
@@ -10050,7 +10588,7 @@ index 05977b5..cfa607d 100644
      static const uint32_t handled[] = {
          SYM(DirectSoundCreate), SYM(IDirectSound_Release), SYM(DirectSoundUseFullHRTF), SYM(DirectSoundUseLightHRTF),
          SYM(IDirectSound_GetSpeakerConfig),
-@@ -431,7 +1115,11 @@ static void AuditExports() {
+@@ -431,7 +1151,11 @@ static void AuditExports() {
          SYM(IDirectSound_DownloadEffectsImage), SYM(IDirectSound_GetEffectData), SYM(IDirectSound_CommitEffectData),
          SYM(IDirectSound_GetOutputLevels), SYM(IDirectSoundBuffer_SetPlayRegion), SYM(IDirectSoundBuffer_SetAllParameters),
          SYM(IDirectSoundBuffer_SetFormat), SYM(IDirectSoundBuffer_SetOutputBuffer), SYM(IDirectSoundBuffer_SetRolloffCurve),
@@ -10063,7 +10601,7 @@ index 05977b5..cfa607d 100644
          SYM(XAudioDownloadEffectsImage), SYM(DirectSoundCreateBuffer), SYM(IDirectSound_CreateSoundBuffer),
          SYM(IDirectSoundBuffer_Release), SYM(IDirectSoundBuffer_Unlock), SYM(IDirectSoundBuffer_SetBufferData),
          SYM(IDirectSoundBuffer_Play), SYM(IDirectSoundBuffer_Stop), SYM(IDirectSoundBuffer_SetLoopRegion),
-@@ -440,14 +1128,15 @@ static void AuditExports() {
+@@ -440,14 +1164,15 @@ static void AuditExports() {
          SYM(IDirectSoundBuffer_SetFilter), SYM(IDirectSoundBuffer_SetHeadroom), SYM(IDirectSoundBuffer_SetMixBinVolumes),
          SYM(IDirectSoundBuffer_SetMixBins), SYM(IDirectSoundBuffer_SetMaxDistance), SYM(IDirectSoundBuffer_SetMinDistance),
          SYM(IDirectSoundBuffer_SetPosition), SYM(IDirectSoundBuffer_SetVelocity), SYM(IDirectSoundBuffer_SetI3DL2Source),
@@ -10081,13 +10619,13 @@ index 05977b5..cfa607d 100644
      std::string left;
      // the library's own section: the WMA decoder shares the export ids and touches no DSOUND object
      uint32_t lo = 0, hi = 0;
-@@ -466,8 +1155,24 @@ static void AuditExports() {
+@@ -466,7 +1191,23 @@ static void AuditExports() {
              left += b;
          }
      if (!left.empty()) LOGW("dsound: exports running their original code:%s", left.c_str());
 +#endif
- }
- 
++}
++
 +#if HAS_IDirectSoundBuffer_SetLFO
 +HLE_STDCALL(IDirectSoundBuffer_SetLFO, 2) {
 +    std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -10100,13 +10638,12 @@ index 05977b5..cfa607d 100644
 +    std::lock_guard<std::recursive_mutex> lock(g_lock);
 +    Voice* v = Find(a[0]);
 +    return v ? SetLfo(*v, a[1]) : 0x80004005u;
-+}
+ }
 +#endif
-+
+ 
  HLE_STDCALL(DirectSoundCreate, 3) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
-     Start();
-@@ -480,7 +1185,7 @@ HLE_STDCALL(DirectSoundCreate, 3) {
+@@ -480,7 +1221,7 @@ HLE_STDCALL(DirectSoundCreate, 3) {
      return 0;
  }
  HLE_STDCALL(IDirectSound_Release, 1) { return 0; }
@@ -10115,7 +10652,7 @@ index 05977b5..cfa607d 100644
  HLE_STDCALL(DirectSoundUseLightHRTF, 0) { return 0; }
  HLE_STDCALL(IDirectSound_GetSpeakerConfig, 2) {
      W32(a[1], 0);  // DSSPEAKER_STEREO
-@@ -555,10 +1260,31 @@ HLE_STDCALL(XAudioDownloadEffectsImage, 4) {
+@@ -555,10 +1296,31 @@ HLE_STDCALL(XAudioDownloadEffectsImage, 4) {
      std::string name = ReadCString(a[0]);
      std::vector<uint8_t> img;
      if (a[2] & 1) {
@@ -10150,7 +10687,7 @@ index 05977b5..cfa607d 100644
      }
      uint32_t desc = EffectsDesc(img, name.c_str());
      if (a[3]) W32(a[3], desc);
-@@ -586,8 +1312,8 @@ HLE_STDCALL(IDirectSound_GetOutputLevels, 3) {
+@@ -586,8 +1348,8 @@ HLE_STDCALL(IDirectSound_GetOutputLevels, 3) {
  
  // buffers
  
@@ -10161,7 +10698,7 @@ index 05977b5..cfa607d 100644
  
  #define BUFFER(name, nargs)                                 \
      static uint32_t buf_##name(Voice& v, const Args& a);    \
-@@ -599,12 +1325,7 @@ HLE_STDCALL(IDirectSound_CreateSoundBuffer, 4) { return NewBuffer(a[1], a[2]); }
+@@ -599,12 +1361,7 @@ HLE_STDCALL(IDirectSound_CreateSoundBuffer, 4) { return NewBuffer(a[1], a[2]); }
      static uint32_t buf_##name([[maybe_unused]] Voice& v, [[maybe_unused]] const Args& a)
  
  BUFFER(Release, 1) {
@@ -10175,7 +10712,7 @@ index 05977b5..cfa607d 100644
  }
  BUFFER(Unlock, 5) { return 0; }
  BUFFER(SetBufferData, 3) {
-@@ -623,6 +1344,8 @@ BUFFER(SetBufferData, 3) {
+@@ -623,6 +1380,8 @@ BUFFER(SetBufferData, 3) {
      return 0;
  }
  BUFFER(Play, 4) {
@@ -10184,7 +10721,7 @@ index 05977b5..cfa607d 100644
      v.playing = true;
      v.looping = a[3] & 1;
      if (a[3] & 2) v.pos = 0;
-@@ -681,16 +1404,26 @@ BUFFER(Lock, 8) {
+@@ -681,16 +1440,26 @@ BUFFER(Lock, 8) {
      return 0;
  }
  BUFFER(SetVolume, 2) {
@@ -10215,7 +10752,7 @@ index 05977b5..cfa607d 100644
      return 0;
  }
  BUFFER(SetMixBinVolumes, 2) {
-@@ -729,22 +1462,39 @@ BUFFER(SetRolloffCurve, 4) {
+@@ -729,22 +1498,39 @@ BUFFER(SetRolloffCurve, 4) {
      for (uint32_t i = 0; a[1] && i < std::min<uint32_t>(a[2], 64); i++) v.curve.push_back(F32(R32(a[1] + i * 4)));
      return 0;
  }
@@ -10259,7 +10796,7 @@ index 05977b5..cfa607d 100644
      uint32_t obj = mem::AllocSystem(0x80);
      std::memset(HostPtr(obj), 0, 0x80);
      W32(obj + XDK_CDirectSoundStream_Vtable, kStreamVtable);
-@@ -758,12 +1508,14 @@ HLE_STDCALL(DirectSoundCreateStream, 2) {
+@@ -758,12 +1544,14 @@ HLE_STDCALL(DirectSoundCreateStream, 2) {
      v.callback = R32(desc + 12);
      v.context = R32(desc + 16);
      SetBins(v, R32(desc + 20));
@@ -10277,7 +10814,7 @@ index 05977b5..cfa607d 100644
  #define STREAM(name, nargs)                                     \
      static uint32_t str_##name(Voice& v, const Args& a);        \
      HLE_STDCALL(CDirectSoundStream_##name, nargs) {             \
-@@ -781,7 +1533,8 @@ HLE_STDCALL(DirectSoundCreateStream, 2) {
+@@ -781,7 +1569,8 @@ HLE_STDCALL(DirectSoundCreateStream, 2) {
      static uint32_t str_##name([[maybe_unused]] Voice& v, [[maybe_unused]] const Args& a)
  
  // the stream's callbacks still queued and those of its flushed packets, in order, go to the calling thread
@@ -10287,7 +10824,7 @@ index 05977b5..cfa607d 100644
      for (auto& pk : v.packets) Complete(v, pk, kFlushed);
      v.packets.clear();
      v.pos = 0;
-@@ -798,18 +1551,20 @@ static void FlushStream(Voice& v) {
+@@ -798,18 +1587,20 @@ static void FlushStream(Voice& v) {
  
  STREAM(AddRef, 1) { return uint32_t(++v.refs); }
  STREAM(SetFormat, 2) {
@@ -10312,7 +10849,7 @@ index 05977b5..cfa607d 100644
      return 0;
  }
  STREAM(GetInfo, 2) {
-@@ -821,7 +1576,16 @@ STREAM(GetInfo, 2) {
+@@ -821,7 +1612,16 @@ STREAM(GetInfo, 2) {
      return 0;
  }
  STREAM(GetStatus, 2) {
@@ -10330,7 +10867,7 @@ index 05977b5..cfa607d 100644
      return 0;
  }
  STREAM(Process, 3) {
-@@ -831,7 +1595,11 @@ STREAM(Process, 3) {
+@@ -831,7 +1631,11 @@ STREAM(Process, 3) {
      if (pk.completed_ptr) W32(pk.completed_ptr, 0);
      if (pk.status_ptr) W32(pk.status_ptr, kPacketPending);
      v.packets.push_back(pk);
@@ -10343,7 +10880,7 @@ index 05977b5..cfa607d 100644
      v.ending = false;
      return 0;
  }
-@@ -850,23 +1618,73 @@ STREAM(FlushEx, 4) {
+@@ -850,23 +1654,73 @@ STREAM(FlushEx, 4) {
      return 0;
  }
  STREAM(Pause, 2) {
@@ -10573,8 +11110,135 @@ index 484ada8..0821059 100644
              i++;
      }
      ::closesocket(it->second.s);
+diff --git a/tools/recomp/analysis.cpp b/tools/recomp/analysis.cpp
+index ca434a7..2de5fa5 100644
+--- a/tools/recomp/analysis.cpp
++++ b/tools/recomp/analysis.cpp
+@@ -42,6 +42,15 @@ bool Analysis::Decode(uint32_t va, ZydisDecodedInstruction& insn, ZydisDecodedOp
+     uint32_t avail = 0;
+     const uint8_t* p = Bytes(va, avail);
+     if (!p || !avail) return false;
++    // an image keeps a section's trailing zeros out of its file data, and an instruction's last bytes may be among them
++    uint8_t padded[15] = {};
++    const xbe::Section* s = img.SectionAt(va);
++    uint32_t room = std::min<uint32_t>(s->va + s->vsize - va, sizeof(padded));
++    if (avail < room) {
++        std::copy_n(p, avail, padded);
++        p = padded;
++        avail = room;
++    }
+     return ZYAN_SUCCESS(ZydisDecoderDecodeFull(&dec_, p, std::min<uint32_t>(avail, 15), &insn, ops));
+ }
+ 
+@@ -165,7 +174,7 @@ bool Analysis::SledTable(uint32_t jmp_va, const uint32_t* ring, int nring, JumpT
+     return !jt.targets.empty();
+ }
+ 
+-bool Analysis::Walk(uint32_t entry, bool trusted, std::vector<uint32_t>* calls) {
++bool Analysis::Walk(uint32_t entry, bool trusted, std::vector<uint32_t>* calls, bool overlap) {
+     struct Pending {
+         uint32_t va;
+         Insn insn;
+@@ -180,6 +189,7 @@ bool Analysis::Walk(uint32_t entry, bool trusted, std::vector<uint32_t>* calls)
+     auto conflict = [&](uint32_t va, uint32_t len) {
+         for (uint32_t i = 0; i < len; i++) {
+             uint32_t a = va + i;
++            if (i && InTail(a)) continue;
+             if (!IsCode(a)) return true;
+             uint8_t c = cover_[a - lo_];
+             if (c == 3 || (c == 1 && i) || (c == 2)) return true;
+@@ -198,7 +208,7 @@ bool Analysis::Walk(uint32_t entry, bool trusted, std::vector<uint32_t>* calls)
+                 if (trusted) break;
+                 return false;
+             }
+-            if (cover_[va - lo_] != 0 && (!trusted || cover_[va - lo_] == 3)) {
++            if (cover_[va - lo_] != 0 && ((!trusted && !overlap) || cover_[va - lo_] == 3)) {
+                 if (trusted) break;
+                 return false;
+             }
+@@ -216,8 +226,9 @@ bool Analysis::Walk(uint32_t entry, bool trusted, std::vector<uint32_t>* calls)
+             if (conflict(va, insn.len)) {
+                 // real control flow wins over a guessed entry decoded across these bytes: both decodes are kept
+                 bool data = false;
+-                for (uint32_t i = 0; i < insn.len; i++) data |= !IsCode(va + i) || cover_[va + i - lo_] == 3;
+-                if (!trusted) return false;
++                for (uint32_t i = 0; i < insn.len; i++)
++                    data |= !(i && InTail(va + i)) && (!IsCode(va + i) || cover_[va + i - lo_] == 3);
++                if (!trusted && (!overlap || data)) return false;
+                 if (data) break;
+             }
+             local.push_back({va, insn});
+@@ -255,11 +266,15 @@ bool Analysis::Walk(uint32_t entry, bool trusted, std::vector<uint32_t>* calls)
+                     uint32_t bound = 0;
+                     uint32_t byte_table = 0;
+                     ZydisRegister byte_idx = ZYDIS_REGISTER_NONE;
++                    bool equality = false;  // the branch after a cmp tests one value, not a range
+                     for (int k = 1; k < 4 && k < nring; k++) {
+                         uint32_t pa = ring[(nring - 1 - k) & 7];
+                         ZydisDecodedInstruction pi;
+                         ZydisDecodedOperand po[ZYDIS_MAX_OPERAND_COUNT];
+                         if (!Decode(pa, pi, po)) break;
++                        if (pi.meta.category == ZYDIS_CATEGORY_COND_BR) {
++                            equality = pi.mnemonic == ZYDIS_MNEMONIC_JZ || pi.mnemonic == ZYDIS_MNEMONIC_JNZ;
++                        }
+                         if (pi.mnemonic == ZYDIS_MNEMONIC_MOVZX && po[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                             ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LEGACY_32, po[0].reg.value) == idx &&
+                             po[1].type == ZYDIS_OPERAND_TYPE_MEMORY && po[1].size == 8 &&
+@@ -269,6 +284,7 @@ bool Analysis::Walk(uint32_t entry, bool trusted, std::vector<uint32_t>* calls)
+                         }
+                         if (pi.mnemonic == ZYDIS_MNEMONIC_CMP && po[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                             po[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
++                            if (equality) continue;
+                             ZydisRegister r = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LEGACY_32, po[0].reg.value);
+                             if (r == idx || r == byte_idx) bound = uint32_t(po[1].imm.value.u) + 1;
+                             break;
+@@ -497,7 +513,8 @@ void Analysis::Run() {
+     std::fprintf(stderr, "direct: %zu functions, %zu instructions\n", functions.size(), insns_.size());
+     if (cfg.pointer_seeds) SeedPointers();
+     if (cfg.gap_fill) GapFill();
+-    // immediates that point at code are callbacks: make sure they are entries
++    // immediates that point at code are callbacks: make sure they are entries. A pointer seed or gap fill guess
++    // decoded across one's body first does not disqualify it.
+     size_t imm = 0;
+     std::vector<uint32_t> extra;
+     for (auto& [va, insn] : insns_) {
+@@ -522,7 +539,7 @@ void Analysis::Run() {
+             imm++;
+         } else if (cov == 0) {
+             std::vector<uint32_t> calls;
+-            if (Walk(v, false, &calls)) {
++            if (Walk(v, false, &calls, true)) {
+                 functions.insert(v);
+                 imm++;
+                 Adopt(calls, false);
+diff --git a/tools/recomp/analysis.h b/tools/recomp/analysis.h
+index 7b85c56..55d4818 100644
+--- a/tools/recomp/analysis.h
++++ b/tools/recomp/analysis.h
+@@ -65,6 +65,11 @@ public:
+     void Run();
+ 
+     bool IsCode(uint32_t va) const { return va >= lo_ && va < hi_ && code_[va - lo_]; }
++    // past a section's file data, in the zeros the loader adds up to its virtual size
++    bool InTail(uint32_t va) const {
++        const xbe::Section* s = img.SectionAt(va);
++        return s && va >= s->va + s->rsize;
++    }
+     bool Decode(uint32_t va, ZydisDecodedInstruction& insn, ZydisDecodedOperand* ops) const;
+     const Insn* InsnAt(uint32_t va) const {
+         auto it = insns_.find(va);
+@@ -84,7 +89,8 @@ public:
+ 
+ private:
+     bool DecodeFlow(uint32_t va, Insn& out, JumpTable* jt);
+-    bool Walk(uint32_t entry, bool trusted, std::vector<uint32_t>* calls);
++    // overlap: an untrusted walk that keeps decodes overlapping earlier ones instead of failing on them
++    bool Walk(uint32_t entry, bool trusted, std::vector<uint32_t>* calls, bool overlap = false);
+     void SeedPointers(bool late = false);
+     bool PlausibleEntry(uint32_t va) const;
+     void Adopt(const std::vector<uint32_t>& calls, bool trusted);
 diff --git a/tools/recomp/codegen.cpp b/tools/recomp/codegen.cpp
-index c9bffa8..f7e71ed 100644
+index c9bffa8..1909ec9 100644
 --- a/tools/recomp/codegen.cpp
 +++ b/tools/recomp/codegen.cpp
 @@ -113,7 +113,8 @@ std::string CodeGen::Mem(unsigned bits, const std::string& ea) const {
@@ -10587,6 +11251,163 @@ index c9bffa8..f7e71ed 100644
          case ZYDIS_OPERAND_TYPE_IMMEDIATE: {
              uint64_t v = o.imm.value.u;
              return Hex(uint32_t(v));
+@@ -237,7 +238,10 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
+                 if (t == next) {  // call $+5 only pushes eip
+                     Line(Fmt("\tX86_PUSH32(0x%Xu);", next));
+                 } else if (an_.functions.count(t)) {
++                    bool read_after = ReadsFlags(next, flag_results_.count(entry_));
++                    if (read_after || ReadsFlags(t, false)) Line("\tX86_SAVE_FLAGS();");
+                     Line(Fmt("\tX86_PUSH32(0x%Xu); %s(ctx, base);", next, FuncName(t).c_str()));
++                    if (read_after) Line(std::string("\t") + kReloadFlags);
+                 } else {
+                     Line(Fmt("\tX86_PUSH32(0x%Xu); x86_icall(ctx, base, 0x%Xu);", next, t));
+                 }
+@@ -289,6 +293,7 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
+         }
+         case ZYDIS_MNEMONIC_RET: {
+             uint32_t n = in.operand_count_visible && ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE ? uint32_t(ops[0].imm.value.u) : 0;
++            if (flag_results_.count(entry_)) Line("\tX86_SAVE_FLAGS();");
+             Line(Fmt("\tctx.esp += %u; return;", 4 + n));
+             pending_.valid = false;
+             return;
+diff --git a/tools/recomp/codegen.h b/tools/recomp/codegen.h
+index 16949fb..05d9bdd 100644
+--- a/tools/recomp/codegen.h
++++ b/tools/recomp/codegen.h
+@@ -6,6 +6,9 @@
+ 
+ #include "analysis.h"
+ 
++// after a call that saved the flags
++inline constexpr char kReloadFlags[] = "cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;";
++
+ class CodeGen {
+ public:
+     CodeGen(const Analysis& an, std::filesystem::path out) : an_(an), out_(std::move(out)) {}
+@@ -21,6 +24,8 @@ private:
+     bool CheckHooks(const std::vector<uint32_t>& funcs) const;
+     int RetBytes(const std::vector<uint32_t>& body) const;  // the one ret n of a body, or -1
+     void EmitHooks(uint32_t va, bool after);
++    bool ReadsFlags(uint32_t va, bool ret_reads) const;  // code from va on, before it sets them itself
++    void FindFlagResults(const std::vector<uint32_t>& funcs);
+     void EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const ZydisDecodedOperand* ops, uint32_t next_body);
+ 
+     // operand helpers
+@@ -62,4 +67,5 @@ private:
+     std::map<std::string, size_t> unimpl_;
+     size_t insn_count_ = 0;
+     int ret_bytes_ = -1;
++    std::set<uint32_t> flag_results_;  // functions whose caller reads the flags they return with
+ };
+diff --git a/tools/recomp/codegen_emit.cpp b/tools/recomp/codegen_emit.cpp
+index 160d841..9e5f94a 100644
+--- a/tools/recomp/codegen_emit.cpp
++++ b/tools/recomp/codegen_emit.cpp
+@@ -137,6 +137,58 @@ int CodeGen::RetBytes(const std::vector<uint32_t>& body) const {
+     return n;
+ }
+ 
++bool CodeGen::ReadsFlags(uint32_t va, bool ret_reads) const {
++    constexpr uint32_t kFlags = ZYDIS_CPUFLAG_CF | ZYDIS_CPUFLAG_ZF | ZYDIS_CPUFLAG_SF | ZYDIS_CPUFLAG_OF | ZYDIS_CPUFLAG_PF;
++    std::vector<std::pair<uint32_t, uint32_t>> todo{{va, kFlags}};  // where, and the flags not set yet
++    std::set<std::pair<uint32_t, uint32_t>> seen;
++    while (!todo.empty()) {
++        auto [at, left] = todo.back();
++        todo.pop_back();
++        const Insn* i = an_.InsnAt(at);
++        ZydisDecodedInstruction in;
++        ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
++        if (!i || !seen.insert({at, left}).second || !an_.Decode(at, in, ops)) continue;
++        if (i->flow == Flow::Ret && ret_reads) return true;
++        if (const ZydisAccessedFlags* f = in.cpu_flags) {
++            if (f->tested & left) return true;
++            left &= ~(f->modified | f->set_0 | f->set_1 | f->undefined);
++            if (!left) continue;
++        }
++        if (i->flow == Flow::Normal || i->flow == Flow::Jcc) todo.push_back({at + i->len, left});
++        if (i->flow == Flow::Jcc || i->flow == Flow::Jmp || i->flow == Flow::Call) todo.push_back({i->target, left});
++        if (auto jt = an_.jump_tables.find(at); jt != an_.jump_tables.end())
++            for (uint32_t t : jt->second.targets) todo.push_back({t, left});
++    }
++    return false;
++}
++
++// the C runtime's acos and asin test their argument in one function and branch on it in the next
++void CodeGen::FindFlagResults(const std::vector<uint32_t>& funcs) {
++    std::vector<uint32_t> todo;
++    auto add = [&](uint32_t f) {
++        if (an_.functions.count(f) && flag_results_.insert(f).second) todo.push_back(f);
++    };
++    auto scan = [&](uint32_t f, bool result) {
++        for (uint32_t va : an_.Body(f)) {
++            const Insn* i = an_.InsnAt(va);
++            if (!i) continue;
++            uint32_t next = va + i->len;
++            if (i->flow == Flow::Call && ReadsFlags(next, result)) add(i->target);
++            if (!result) continue;
++            if (i->flow == Flow::Jmp || i->flow == Flow::Jcc) add(i->target);
++            if (i->flow == Flow::Normal || i->flow == Flow::Call || i->flow == Flow::Jcc) add(next);
++            if (auto jt = an_.jump_tables.find(va); jt != an_.jump_tables.end())
++                for (uint32_t t : jt->second.targets) add(t);
++        }
++    };
++    for (uint32_t f : funcs) scan(f, false);
++    while (!todo.empty()) {
++        uint32_t f = todo.back();
++        todo.pop_back();
++        scan(f, true);
++    }
++}
++
+ bool CodeGen::CheckHooks(const std::vector<uint32_t>& funcs) const {
+     bool ok = true;
+     auto fail = [&](const Hook& h, uint32_t f, const char* why) {
+@@ -184,11 +236,10 @@ void CodeGen::EmitHooks(uint32_t va, bool after) {
+             return (x.to <= va ? std::string("X86_BARRIER(); ") : std::string()) + Target(x.to);
+         };
+         Line("\tX86_SAVE_FLAGS();");
+-        std::string reload = "cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;";
+         if (!h.Returns()) {
+-            Line(F("\t%s(ctx, base); %s", h.call.c_str(), reload.c_str()));
++            Line(F("\t%s(ctx, base); %s", h.call.c_str(), kReloadFlags));
+         } else {
+-            std::string s = F("\t{ bool hook = %s(ctx, base); %s", h.call.c_str(), reload.c_str());
++            std::string s = F("\t{ bool hook = %s(ctx, base); %s", h.call.c_str(), kReloadFlags);
+             if (h.on_true.set) s += " if (hook) { " + leave(h.on_true) + " }";
+             if (h.on_false.set) s += (h.on_true.set ? " else { " : " if (!hook) { ") + leave(h.on_false) + " }";
+             Line(s + " }");
+@@ -201,6 +252,7 @@ bool CodeGen::Run() {
+     std::vector<uint32_t> funcs(an_.functions.begin(), an_.functions.end());
+     std::sort(funcs.begin(), funcs.end());
+     if (!an_.cfg.hooks.empty() && !CheckHooks(funcs)) return false;
++    FindFlagResults(funcs);
+ 
+     // symbols the host binds to by name; one missing from this image gets a placeholder address whose
+     // recompiled body traps, so the host override still links
+diff --git a/tools/recomp/codegen_int.cpp b/tools/recomp/codegen_int.cpp
+index 5186206..33afcb2 100644
+--- a/tools/recomp/codegen_int.cpp
++++ b/tools/recomp/codegen_int.cpp
+@@ -415,13 +415,17 @@ bool CodeGen::EmitInteger(uint32_t va, const ZydisDecodedInstruction& in, const
+         case ZYDIS_MNEMONIC_CLD: Line("\tctx.df = 0;"); return true;
+         case ZYDIS_MNEMONIC_STD: Line("\tctx.df = 1;"); return true;
+ 
+-        case ZYDIS_MNEMONIC_PUSH:
+-            if (ops[0].size == 16 && ops[0].type != ZYDIS_OPERAND_TYPE_IMMEDIATE) {
++        case ZYDIS_MNEMONIC_PUSH: {
++            // push ds, es, fs, gs moves esp by 4 in 32 bit code, as the matching pop does
++            bool sreg = ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[0].reg.value >= ZYDIS_REGISTER_ES &&
++                        ops[0].reg.value <= ZYDIS_REGISTER_GS;
++            if (ops[0].size == 16 && ops[0].type != ZYDIS_OPERAND_TYPE_IMMEDIATE && !sreg) {
+                 emit(F("uint16_t v = (uint16_t)(%s); ctx.esp -= 2; X86_MEM16(ctx.esp) = v;", Read(ops[0], ea).c_str()));
+             } else {
+                 emit(F("uint32_t v = (uint32_t)(%s); X86_PUSH32(v);", Read(ops[0], ea).c_str()));
+             }
+             return true;
++        }
+         case ZYDIS_MNEMONIC_POP:
+             if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[0].reg.value >= ZYDIS_REGISTER_ES && ops[0].reg.value <= ZYDIS_REGISTER_GS) {
+                 Line("\tctx.esp += 4;");
 diff --git a/tools/symbols/main.cpp b/tools/symbols/main.cpp
 index 6b07d30..1626ade 100644
 --- a/tools/symbols/main.cpp

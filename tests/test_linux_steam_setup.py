@@ -373,7 +373,7 @@ class SteamSetupTests(unittest.TestCase):
 
     def test_language_dialog_forwards_all_choices_without_starting_game(self):
         for choices, language in (([6], "pt-BR"), ([7,6], "fr"), ([7,7,6], "de"), ([7,7,7,6], "it"),
-                                 ([7,7,7,7,6], "es"), ([7,7,7,7,7], "en")):
+                                 ([7,7,7,7,6], "ru"), ([7,7,7,7,7,6], "es"), ([7,7,7,7,7,7], "en")):
             with self.subTest(language=language):
                 backend = self.worker([dict(event="result", message="Language saved", language=language)])
                 code, _, _, dialogs = self.command(backend, "--interactive", "--language",
@@ -385,6 +385,10 @@ class SteamSetupTests(unittest.TestCase):
                 if language != "pt-BR":
                     self.assertIn("Français", dialogs[1].args[0])
                     self.assertEqual(dialogs[1].kwargs, {"buttons":0x203})
+                if language == "ru":
+                    self.assertIn("Русский", dialogs[-2].args[0])
+                    self.assertIn("--install-russian", dialogs[-2].args[0])
+                    self.assertNotIn("PS2", dialogs[-2].args[0])
                 if language in ("es", "en"):
                     self.assertIn("Español", dialogs[-2].args[0])
                     self.assertIn("English", dialogs[-2].args[0])
@@ -393,7 +397,7 @@ class SteamSetupTests(unittest.TestCase):
                 backend.game_running.assert_not_called()
 
     def test_language_cancel_at_either_dialog_does_not_change_settings_or_create_report(self):
-        for choices in ([2],[7,2],[7,7,2],[7,7,7,2],[7,7,7,7,2]):
+        for choices in ([2],[7,2],[7,7,2],[7,7,7,2],[7,7,7,7,2],[7,7,7,7,7,2]):
             with self.subTest(choices=choices):
                 backend = self.worker()
                 original = backend.emit

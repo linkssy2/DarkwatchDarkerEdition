@@ -2,6 +2,8 @@
 #include "hd_ui_assets.h"
 #include "hd_ui_filter.h"
 #include "portuguese_font.h"
+#include "russian_encoding.h"
+#include "russian_font.h"
 #include <imgui.h>
 #include <algorithm>
 #include <array>
@@ -155,6 +157,8 @@ inline ImFont* Font(ImFontAtlas* atlas, float cap, const Image& image, const Met
     ImFont* font = atlas->AddFontDefault(&config);
     std::vector<unsigned> codes;
     for (unsigned code = 32; code < 127; ++code) codes.push_back(code);
+    for (unsigned code = 0x410; code <= 0x42F; ++code) codes.push_back(code);
+    codes.push_back(0x401); // Ё
     // German sharp-s is a real native glyph, not an uppercase/lowercase pair.
     for (unsigned code : {0xA1u, 0xBFu, 0xDFu}) codes.push_back(code);
     for (unsigned upper : {0xC0u,0xC1u,0xC2u,0xC3u,0xC4u,0xC7u,0xC8u,0xC9u,0xCAu,0xCBu,
@@ -163,7 +167,9 @@ inline ImFont* Font(ImFontAtlas* atlas, float cap, const Image& image, const Met
         codes.push_back(upper);codes.push_back(upper+32);
     }
     for (unsigned code : codes) {
-        const unsigned mapped = (code >= 'a' && code <= 'z') || code >= 0xE0 ? code - 32 : code;
+        const int ru = russian::Index(russian::Encode(code));
+        const unsigned mapped = ru >= 0 ? russian_font::Donor(ru) :
+            (code >= 'a' && code <= 'z') || code >= 0xE0 ? code - 32 : code;
         const Metadata* selected = &meta; const Image* pixels = &image;
         const Metrics* m = &metrics;
         const bool tilde=mapped==0xC3||mapped==0xD5;
@@ -173,7 +179,15 @@ inline ImFont* Font(ImFontAtlas* atlas, float cap, const Image& image, const Met
         if (!glyph) { selected = &body_meta; pixels = &body_image; m = &body_metrics; glyph = Glyph(body_meta, source_code); }
         if (!glyph) glyph = Glyph(body_meta, '?');
         Letter letter{}; letter.font = font; letter.code = code;
-        if (!glyph || !LetterImage(*pixels, glyph, letter.region.image)) continue;
+        if (!glyph) continue;
+        if (ru >= 0) {
+            const russian_font::Cell cell{Float(glyph)*pixels->width, Float(glyph+4)*pixels->height,
+                Float(glyph+8)*pixels->width, Float(glyph+12)*pixels->height};
+            russian_font::Image composed;
+            if (!russian_font::Compose(ru,pixels->width,pixels->height,pixels->bgra,pixels->bgra,
+                                       cell,selected != &body_meta,composed)) continue;
+            letter.region.image = {composed.width,composed.height,std::move(composed.bgra)};
+        } else if (!LetterImage(*pixels, glyph, letter.region.image)) continue;
         if(tilde) {
             auto cell=[&](const uint8_t* g) { return portuguese_font::Cell{Float(g)*pixels->width,
                 Float(g+4)*pixels->height,Float(g+8)*pixels->width,Float(g+12)*pixels->height}; };
@@ -319,6 +333,9 @@ inline bool Finalize() {
     }
     for (auto* font : {state.fonts.body, state.fonts.title, state.original_fonts.body, state.original_fonts.title}) {
         font->FallbackChar = '?'; font->BuildLookupTable();
+        // Cyrillic follows the game's uppercase style. Share artwork and metrics.
+        for (unsigned c = 0x410; c <= 0x42F; ++c) font->AddRemapChar(ImWchar(c+32), ImWchar(c));
+        font->AddRemapChar(0x451,0x401);
     }
     atlas->TexPixelsUseColors = true; state.ready = true; return true;
 }

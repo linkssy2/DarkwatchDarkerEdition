@@ -508,7 +508,7 @@ template<class Invoke> void CampaignStep(const X86Context& ctx, Invoke& invoke, 
 #if defined(DARKWATCH_PRIVATE_ONLINE) || defined(DARKWATCH_ONLINE)
     // A connected room can wait indefinitely; transport failure and Cancel still unwind it.
     if(probe.interactive && !probe.campaign_stage && count<2)
-        darkwatch::system_link::Lobby(probe.role, {{probe.role==1?"HOST (YOU)":"GUEST (YOU)"}}, false);
+        darkwatch::system_link::Lobby(probe.role, {{"",true}}, false);
 #endif
     if (count != 2 && !probe.campaign_stage) return;
     uint32_t objects[2]{};
@@ -562,8 +562,7 @@ template<class Invoke> void CampaignStep(const X86Context& ctx, Invoke& invoke, 
             std::vector<darkwatch::system_link::Member> members;
             for(auto object:objects){
                 std::string name;String(base, object+0x98, name);
-                if(Word(base,object+0xC)==invoke(0x17BBB0,0))name+=" (YOU)";
-                members.push_back({std::move(name)});
+                members.push_back({std::move(name),Word(base,object+0xC)==invoke(0x17BBB0,0)});
             }
             darkwatch::system_link::Lobby(probe.role,std::move(members),darkwatch::lobby::Ready());
             if(!darkwatch::lobby::Ready())return;

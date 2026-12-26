@@ -14,6 +14,8 @@ class MenuAspectTests(unittest.TestCase):
 
 SOURCE = r'''
 #include "graphics_presentation.cpp"
+static unsigned loading_frames;
+void darkwatch::LoadingFrame(){++loading_frames;}
 bool darkwatch::HdStartupActive(){return false;}
 X86_FUNC(__imp__sub_00216C06){std::abort();}
 #include <cstdio>
@@ -70,7 +72,7 @@ int main(){
   switch(kind){
    case 0:original=option;break; // Registered main/title/logo/still page.
    case 1:W(manager+8,0);W(manager+0x5C,root);original=option;break; // Outgoing native page.
-   case 2:W(root,0x42A4C0);W(0x4AD664,0);overlay=false;original=option;break; // LoadingRect.
+   case 2:W(root,0x42A4C0);W(0x4AD664,0);W(0x4ACFBC,manager);W(manager+8,4);overlay=false;original=option;break;
    case 3:W(root,0x427740);safe=false;break; // HUD, even if erroneously present in stack.
    case 4:W(root,0x43FB40);break; // Subtitles keep current16:9safe area.
    case 5:W(manager+12,other);break; // In-game choice/tutorial/dialog outside frontend.
@@ -79,7 +81,13 @@ int main(){
    case 8:blocked.insert(manager);break;
   }
   CHECK(darkwatch::presentation::OriginalRoot(memory,root)==original);
+  loading_frames=0;
   throws=failure;Run(c,sub_001EC5F4,overlay,safe,original);
+  CHECK(loading_frames==unsigned(kind==2));
+ }
+ for(unsigned state:{0,1,3,5}){
+  auto c=Setup();W(root,0x42A4C0);W(0x4AD664,0);W(0x4ACFBC,state?manager:0);W(manager+8,state);
+  throws=false;loading_frames=0;Run(c,sub_001EC5F4,false,true,true);CHECK(!loading_frames);
  }
  for(bool outer:{false,true}){
   auto c=Setup();W(root,0x43FB40);d3d::State().presentation_original_aspect=outer;throws=false;

@@ -137,6 +137,18 @@ class ProtocolFixture {
             Console.WriteLine("{\"event\":\"result\",\"message\":\"Spanish fixture installed\",\"installed\":true,\"ready\":true,\"spanish_installed\":true,\"language\":\"en\"}");
             return 0;
         }
+        if(mode=="russian-offline"||mode=="russian-install"||mode=="language-ru") {
+            bool selecting=mode=="language-ru";
+            int at=Array.IndexOf(args,selecting?"--set-language":"--install-russian");
+            if(at<0||token==null||Array.IndexOf(args,"--russian-archive")>=0||(selecting&&(at+1>=args.Length||args[at+1]!="ru"))) return 26;
+            if(mode=="russian-offline") {
+                Console.WriteLine("{\"event\":\"progress\",\"message\":\"Downloading the Russian translation...\",\"percent\":5}");
+                Console.WriteLine("{\"event\":\"error\",\"message\":\"Could not download the Russian translation. Check your connection and try again.\",\"installed\":true,\"ready\":true}");
+                return 1;
+            }
+            Console.WriteLine("{\"event\":\"result\",\"message\":\"Russian installed\",\"installed\":true,\"ready\":true,\"russian_installed\":true,\"language\":\""+(selecting?"ru":"en")+"\"}");
+            return 0;
+        }
         if(mode=="portuguese-install") {
             if(Array.IndexOf(args,"--install-portuguese")<0||token==null||Array.IndexOf(args,"--install-spanish")>=0) return 22;
             Console.WriteLine("{\"event\":\"result\",\"message\":\"Portuguese fixture installed\",\"installed\":true,\"ready\":true,\"portuguese_installed\":true}");
@@ -314,7 +326,7 @@ class LauncherUiHarness {
         Check(Element<Button>(l,"ImportButton").IsEnabled,"Fresh import disabled");
         Check(Visible(l,"ImportButton")&&!Visible(l,"HomeExistingButton")&&(string)Element<Button>(l,"ImportButton").Content=="SELECT GAME","Fresh home lacks a simple source chooser");
         Check(!Visible(l,"ManagePanel")&&!Visible(l,"PlayButton"),"Fresh home contains management or Play actions");
-        foreach(string name in new[]{"PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton"})
+        foreach(string name in new[]{"PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","RussianButton"})
             Check(!Element<Button>(l,name).IsEnabled,"Fresh "+name+" enabled");
         Check(!Element<ComboBox>(l,"LanguageChoice").IsEnabled&&!Element<ComboBoxItem>(l,"SpanishChoice").IsEnabled,"Fresh language controls enabled");
         Check(!Element<ComboBoxItem>(l,"PortugueseChoice").IsEnabled,"Fresh Portuguese choice enabled");
@@ -420,7 +432,7 @@ class LauncherUiHarness {
         var l=new Launcher(true);
         Check(Visible(l,"HomePanel")&&!Visible(l,"ManagePanel"),"Fresh launcher does not open home");
         Manage(l);
-        foreach(string name in new[]{"RepairIsoButton","ExistingInstallButton","VerifyButton","FolderButton","TextureButton","LanguageChoice","SpanishButton","PortugueseButton","CheckUpdatesButton","DiagnosticsButton","LogsButton"})
+        foreach(string name in new[]{"RepairIsoButton","ExistingInstallButton","VerifyButton","FolderButton","TextureButton","LanguageChoice","SpanishButton","PortugueseButton","RussianButton","CheckUpdatesButton","DiagnosticsButton","LogsButton"})
             Check(Visible(l,name),"Management control is unreachable: "+name);
         Check(!Visible(l,"ImportButton")&&!Visible(l,"PlayButton")&&!Visible(l,"HomeExistingButton"),"Manage retains home actions");
         Click(l,"BackButton");
@@ -689,8 +701,10 @@ class LauncherUiHarness {
         Check((string)Element<Button>(l,"PlayButton").Content=="JUGAR","Spanish action missing");
         Check((bool)Field(l,"manageOpen")&&Visible(l,"ManagePanel"),"Language change left Manage");
         Check(((string)Element<Button>(l,"SpanishButton").Content).Contains("IDIOMA DE PS2"),"Spanish disc-language action missing");
+        Check(((string)Element<Button>(l,"RussianButton").Content).Contains("DESCARGAR"),"Russian download label missing in Spanish");
         foreach(var example in new[]{
             new[]{"Preparing shaders — 12 of 4440","Preparando shaders — 12 de 4440"},
+            new[]{"Downloading the Russian translation...","Descargando la traducción al ruso…"},
             new[]{"Verifying data/audioDlg.pck","Verificando data/audioDlg.pck"},
             new[]{"Importing Movies1.pck","Importando Movies1.pck"},
             new[]{"Instalación verificada.","Instalación verificada."}}) {
@@ -720,6 +734,40 @@ class LauncherUiHarness {
         preparation.UpdatePreparation(new Dictionary<string,object>{{"event","progress"},{"message","Preparing selectable characters..."},{"percent",80}});
         Check(Element<TextBlock>(preparation,"StateTitle").Text=="PREPARANDO EL JUEGO","Asset update is mislabeled as shaders");
         Evidence["language_selection_install_rollback_and_no_reentrancy"]=true;
+    }
+
+    static void RussianLanguage() {
+        var l=new Launcher(true);
+        State(l,new Dictionary<string,object>{{"installed",true},{"ready",true},{"language","en"}});
+        Manage(l);
+        var choice=Element<ComboBox>(l,"LanguageChoice");
+        var download=Element<Button>(l,"RussianButton");
+        Check(Visible(l,"RussianButton")&&download.IsEnabled,"Cannot install Russian");
+        Check((string)download.Content=="DOWNLOAD AND INSTALL RUSSIAN"&&((string)download.ToolTip).Contains("GitHub"),"Russian download is not disclosed");
+        Check(!Element<ComboBoxItem>(l,"RussianChoice").IsEnabled,"Missing Russian is enabled");
+        choice.SelectedIndex=6;
+        Check(choice.SelectedIndex==0&&!(bool)Field(l,"busy"),"Missing Russian reached backend");
+        Environment.SetEnvironmentVariable("DARKWATCH_UI_FIXTURE_MODE","russian-offline");
+        Click(l,"RussianButton");
+        Check(!download.IsEnabled&&!choice.IsEnabled&&Visible(l,"CancelButton"),"Download must be cancellable and block other changes");
+        Pump(()=>!(bool)Field(l,"busy"));Idle(l);
+        Check(download.IsEnabled&&choice.SelectedIndex==0&&!Element<ComboBoxItem>(l,"RussianChoice").IsEnabled,"Offline download changed language availability or blocked retry");
+        Check(Element<TextBlock>(l,"StatusText").Text.Contains("Check your connection"),"Download failure hidden");
+        Environment.SetEnvironmentVariable("DARKWATCH_UI_FIXTURE_MODE","russian-install");
+        Click(l,"RussianButton");Pump(()=>!(bool)Field(l,"busy"));Idle(l);
+        Check(choice.SelectedIndex==0&&Element<ComboBoxItem>(l,"RussianChoice").IsEnabled,"Russian install did not preserve selection");
+        Check((string)download.Content=="DOWNLOAD AND REINSTALL RUSSIAN","Reinstall download is not disclosed");
+        Environment.SetEnvironmentVariable("DARKWATCH_UI_FIXTURE_MODE","language-ru");
+        choice.SelectedIndex=6;
+        Pump(()=>!(bool)Field(l,"busy"));Idle(l);
+        Check((string)Field(l,"language")=="ru"&&choice.SelectedIndex==6,"Russian selection failed");
+        Check(Element<TextBlock>(l,"LanguageStatus").Text.Contains("Английская озвучка"),"Russian voice guidance missing");
+        Environment.SetEnvironmentVariable("DARKWATCH_UI_FIXTURE_MODE","russian-offline");
+        Click(l,"RussianButton");Pump(()=>!(bool)Field(l,"busy"));Idle(l);
+        Check(download.IsEnabled&&choice.SelectedIndex==6&&Element<ComboBoxItem>(l,"RussianChoice").IsEnabled,"Failed reinstall lost working Russian");
+        State(l,new Dictionary<string,object>{{"installed",false},{"ready",false}});
+        Check(!Element<ComboBoxItem>(l,"RussianChoice").IsEnabled,"Stale Russian option after reset");
+        Evidence["russian_install_select_and_reset"]=true;
     }
 
     static void PortugueseLanguage() {
@@ -808,14 +856,14 @@ class LauncherUiHarness {
 
     static void Preview(string destination) {
         Directory.CreateDirectory(destination);
-        foreach(string state in new[]{"fresh","source","spanish-source","ready","hd-installed","importing","shaders","spanish-ready","portuguese-ready","spanish-shaders","update","spanish-update","new-release","spanish-offline","manage","spanish-manage","portuguese-manage","french-manage","german-manage","italian-manage","fresh-manage"}) {
+        foreach(string state in new[]{"fresh","source","spanish-source","ready","hd-installed","importing","shaders","spanish-ready","portuguese-ready","russian-ready","spanish-shaders","update","spanish-update","new-release","spanish-offline","manage","spanish-manage","portuguese-manage","russian-manage","french-manage","german-manage","italian-manage","fresh-manage"}) {
             var l=state.EndsWith("shaders")?Launcher.Preparing(()=>{}):new Launcher(true);string path=Path.Combine(destination,"launcher-"+state+".png");
             Call(l,"FitToWorkArea",new Rect(0,0,1920,1080));
             var root=(FrameworkElement)l.Window.Content;
             l.RenderPreview(path,state);
             Check(!l.Window.IsVisible,"Preview showed a desktop window");
             PeerSizes(l);
-            foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","ExistingInstallButton","RepairIsoButton","CancelButton","ReleaseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","ImportFilesButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
+            foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","RussianButton","ExistingInstallButton","RepairIsoButton","CancelButton","ReleaseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","ImportFilesButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
                 var button=Element<Button>(l,name);
                 if(!Visible(button)||button.RenderSize.Width==0)continue;
                 var bounds=ReachableBounds(l,button,root);
@@ -868,7 +916,7 @@ class LauncherUiHarness {
                 content.Arrange(new Rect(0,0,l.Window.Width,l.Window.Height));content.UpdateLayout();
                 PeerSizes(l);
                 var active=new List<Rect>();var scrolled=new List<Rect>();
-                foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","ExistingInstallButton","RepairIsoButton","ReleaseButton","CloseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","ImportFilesButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
+                foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","RussianButton","ExistingInstallButton","RepairIsoButton","ReleaseButton","CloseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","ImportFilesButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
                     var button=Element<Button>(l,name);
                     if(!Visible(button))continue;
                     Check(button.RenderSize.Width>0&&button.RenderSize.Height>0,"Visible control has no layout: "+name);
@@ -906,7 +954,7 @@ class LauncherUiHarness {
             var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             if(args.Length>0&&args[0]=="--recomplauncher") {RecompLauncherManaged();Console.WriteLine(Json.Serialize(Evidence));return 0;}
-            Quote(); ResourcesAndState(); SourceSelection(); ProcessEvents(); Navigation(); ReuseAndUpdate(); ReleaseChecks(); DownloadUpdates(); DropInIso(); Cancellation(); Language(); PortugueseLanguage(); DiscLanguages(); Preview(args[0]); ReleaseAndSmallDesktop(args[1],args[2]);
+            Quote(); ResourcesAndState(); SourceSelection(); ProcessEvents(); Navigation(); ReuseAndUpdate(); ReleaseChecks(); DownloadUpdates(); DropInIso(); Cancellation(); Language(); PortugueseLanguage(); RussianLanguage(); DiscLanguages(); Preview(args[0]); ReleaseAndSmallDesktop(args[1],args[2]);
             Evidence["shown_windows"]=0; Evidence["real_backend_or_game_started"]=false;
             Console.WriteLine(Json.Serialize(Evidence)); return 0;
         } catch(Exception ex) {Console.Error.WriteLine(ex);return 1;}
@@ -960,6 +1008,7 @@ class LauncherUiTests(unittest.TestCase):
             self.assertTrue(report["home_manage_navigation_busy_cancel_and_repair"])
             self.assertTrue(report["portuguese_install_select_failure_and_update_preservation"])
             self.assertTrue(report["portuguese_optional_spanish_voice_status"])
+            self.assertTrue(report["russian_install_select_and_reset"])
             self.assertTrue(report["disc_language_import_selection_unicode_isolation_and_failure_preservation"])
             self.assertEqual(report["shown_windows"], 0)
             self.assertFalse(report["real_backend_or_game_started"])

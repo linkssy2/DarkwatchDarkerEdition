@@ -119,14 +119,18 @@ std::filesystem::path StampPath() {
     if (path.starts_with(L"\\\\?\\")) return path;
     return path.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + path.substr(2) : L"\\\\?\\" + path;
 }
-std::string StampPrefix() {
-    return std::string("DARKWATCH_SHADERS_1\n") + kShaderPreparationBuild + '\n' + g_compiler + '\n';
+std::string StampPrefix(const std::string& compiler = g_compiler) {
+    return std::string("DARKWATCH_SHADERS_1\n") + kShaderPreparationBuild + '\n' + compiler + '\n';
+}
+bool ValidStamp(const std::string& text, const std::string& prefix) {
+    if (!text.starts_with(prefix) || text.size() != prefix.size() + (kTotal + 1) * 65) return false;
+    const size_t checksum_at = text.size() - 65;
+    return text.back() == '\n' && Digest(text.data(), checksum_at) == text.substr(checksum_at, 64);
 }
 bool WarmStamp() {
     const std::string text = ReadFile(StampPath(), 1u << 20), prefix = StampPrefix();
-    if (!text.starts_with(prefix) || text.size() != prefix.size() + (kTotal + 1) * 65) return false;
+    if (!ValidStamp(text, prefix)) return false;
     const size_t checksum_at = text.size() - 65;
-    if (text.back() != '\n' || Digest(text.data(), checksum_at) != text.substr(checksum_at, 64)) return false;
     std::set<std::string> checked;
     for (size_t at = prefix.size(); at < checksum_at; at += 65) {
         std::string key = text.substr(at, 64);
@@ -134,6 +138,27 @@ bool WarmStamp() {
         if (checked.insert(key).second && !gpu::ShaderCacheContains(key)) return false;
     }
     return !checked.empty();
+}
+
+std::vector<gpu::LoadingPipeline> ReadLoadingPipelines() {
+    const auto compiler = gpu::ShaderCompilerCacheIdentity();
+    if (!HexDigest(compiler)) return {};
+    const auto prefix = StampPrefix(compiler), text = ReadFile(StampPath(), 1u << 20);
+    if (!ValidStamp(text, prefix)) return {};
+    // Zero-based jobs in PrepareCatalogue, in submission order, independent of
+    // worker completion order. Use only the five local keys needed here.
+    auto key = [&](size_t job) {
+        const auto at = prefix.size() + job * 65;
+        auto value = text.substr(at, 64);
+        return text[at + 64] == '\n' && HexDigest(value) ? value : std::string{};
+    };
+    // Opaque geometry observed on the first walk. The same draw signatures
+    // can occur in any chapter. The renderer verifies both shaders before use.
+    return {
+        {0xcf35d5b2c2dfdce9ull, 0xbf3b271259eb4babull, key(2593), key(4485), 6, true, true},
+        {0xc81b9fe67ae6c261ull, 0x1202d2d532c52b97ull, key(3495), key(4483), 7, false, false},
+        {0xb4d3b46159dfb249ull, 0xbf3b271259eb4babull, key(2591), key(4485), 7, false, false},
+    };
 }
 bool WriteStamp(const std::vector<std::string>& keys) {
     if (keys.size() != kTotal) return false;
@@ -357,6 +382,14 @@ bool PrepareCatalogue(const X86Context& entry, uint8_t* base) {
     return CompileJobs(jobs, keys) && WriteStamp(keys);
 }
 } // namespace
+
+void darkwatch::LoadingFrame() {
+    // No file access or device work on the guest thread.
+    gpu::g_loading_pipelines = []() -> const std::vector<gpu::LoadingPipeline>& {
+        static const auto recipes = ReadLoadingPipelines();
+        return recipes;
+    };
+}
 
 int darkwatch::PrepareShaders() {
     if (!app::PreparingShaders()) return -1;

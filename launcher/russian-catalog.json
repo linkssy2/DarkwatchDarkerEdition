@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "language": "ru",
+  "files": {
+    "language_text.bin": {
+      "size": 125961,
+      "sha256": "3b4392b9f687746ddb12d1a10a22a19e0b476714e6d0880a27f8e10768d0c99a"
+    }
+  },
+  "credits": {
+    "translation": "Darkwatch: Darker Edition"
+  },
+  "provenance": {
+    "native_contexts": 2813,
+    "source_language": "English",
+    "contents": "Original Russian text and opaque context IDs only.",
+    "audio": "Original English voices."
+  },
+  "download": {
+    "asset_url": "https://github.com/linkssy2/DarkwatchDarkerEdition/releases/download/v0.9.0/Darkwatch-Darker-Edition-0.9.0-Russian-Translation.zip",
+    "asset_size": 65764,
+    "asset_digest": "sha256:df3f4628f96abb61a932320531cd1261f66cd5ff4382526b8743ad5344828d8b"
+  }
+}

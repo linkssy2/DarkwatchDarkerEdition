@@ -2,6 +2,8 @@
 #include <cstdint>
 struct X86Context;
 
+bool DarkwatchShowdownDeadeye(X86Context& ctx, uint8_t* base);
+
 // E65E8: true cancels the native restart callback before it truncates history.
 bool DarkwatchCampaignReplayBegin(X86Context& ctx, uint8_t* base);
 // Return to a campaign menu, before its profiles are replaced or reused.

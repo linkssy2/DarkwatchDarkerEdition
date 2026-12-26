@@ -1,5 +1,6 @@
 """Execute setup boot branches with recorded services; no window/game/GPU starts."""
 from pathlib import Path
+import json
 import shutil
 import subprocess
 import tempfile
@@ -138,10 +139,14 @@ int main(int argc,char** argv){
     Reset();app::kGame.prepare=nullptr;CHECK(Run(L"--prepare-shaders")==1);CHECK(!Saw("prepare"));NoBoot();NoPlayerMutation();
     Reset();find_ok=false;CHECK(Run(L"--prepare-shaders")==1);CHECK(!Saw("boot")&&!Saw("hidden_window"));NoPlayerMutation();
     Reset();window_ok=false;CHECK(Run(L"--prepare-shaders")==1);CHECK(!Saw("boot"));NoPlayerMutation();
+    std::ofstream(root/"cache")<<"occupied";
+    Reset();CHECK(Run(L"--prepare-shaders")==1);CHECK(!Saw("boot")&&fs::is_regular_file(root/"cache"));NoPlayerMutation();
+    fs::remove(root/"cache");
     Reset();boot_mode=1;CHECK(Run(L"--prepare-shaders")==0);CHECK(Saw("hidden_window")&&Saw("boot")&&Saw("exit"));CHECK(!fs::exists(boot_data));NoPlayerMutation();auto first=boot_data;
     Reset();boot_mode=1;CHECK(Run(L"--prepare-shaders")==0);CHECK(boot_data!=first&&!fs::exists(boot_data));NoPlayerMutation();
     Reset();boot_mode=2;CHECK(Run(L"--prepare-shaders")==1);CHECK(Saw("boot")&&Saw("exit"));CHECK(!fs::exists(boot_data));NoPlayerMutation();
     Reset();CHECK(Run(L"--prepare-shaders")==1);CHECK(Saw("messages")&&Saw("exit"));CHECK(!fs::exists(boot_data));NoPlayerMutation();
+    Reset();find_ok=false;CHECK(Run(L"")==1);CHECK(!Saw("boot")&&!Saw("exit"));
     Reset();CHECK(Run(L"")==0);CHECK(!Saw("prepare"));CHECK(boot_data==root/"hdd");
     for(const char* name:{"settings","title_init","title_window","show","apply_display","input","raw_input","sync_input","splash","handover","shutdown"})CHECK(Saw(name));
     CHECK(fs::is_directory(root/"hdd"));
@@ -156,7 +161,8 @@ class ShaderSetupHostTests(unittest.TestCase):
         if not compiler:
             self.skipTest('clang++ required for native host check')
         source = MAIN.read_text()
-        fixture = FIXTURE + '\nnamespace app {\n' + function(source, '[[noreturn]] void FinishPreparation(int code)') + '\n}\n'
+        fixture = FIXTURE + '\nnamespace app {\n' + function(source, '[[noreturn]] void FinishPreparation(int code)')
+        fixture += '\n' + function(source, '[[noreturn]] void FailPreparation(') + '\n}\n'
         fixture += function(source, 'int WINAPI wWinMain(') + DRIVER
         with tempfile.TemporaryDirectory(prefix='shader-setup-host-') as temporary:
             directory = Path(temporary)
@@ -167,6 +173,14 @@ class ShaderSetupHostTests(unittest.TestCase):
             run = subprocess.run([str(exe), str(directory / 'owned-data')], capture_output=True, text=True, timeout=15)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn('PASS setup boot:', run.stdout)
+            # Only shader mode reports JSON. One event per failed host stage.
+            errors = [json.loads(line) for line in run.stdout.splitlines() if line.startswith('{')]
+            stages = ['does not support', 'original game files', 'hidden shader setup window',
+                      'temporary storage', 'boot the game', 'message loop']
+            self.assertEqual(len(errors), len(stages), run.stdout)
+            for error, stage in zip(errors, stages):
+                self.assertEqual(error['state'], 'error')
+                self.assertIn(stage, error['message'])
 
 
 if __name__ == '__main__':

@@ -1191,25 +1191,25 @@ int main(){
  }
  // Keyboard rows use the new semantic action IDs, including directional wheel conflicts.
  darkwatch::controls=darkwatch::ControlsDefaults();OpenControls(0);
- for(const char* key:{"]","["}){ClickNamed(key,true);CHECK(g_capture_action<0&&!darkwatch::capture_active);}
+ for(const char* key:{"R Bracket","L Bracket"}){ClickNamed(key,true);CHECK(g_capture_action<0&&!darkwatch::capture_active);}
  CHECK(g_controls_draft.bindings[20].keys[0]==']'&&g_controls_draft.bindings[21].keys[0]=='[');
  SelectQuality("##carry all weapons",1,"On");
- ClickNamed("]",true);CHECK(g_capture_action==20);darkwatch::capture_result=input::kMouseWheelUp;darkwatch::capture_active=false;Frame();Frame();
+ ClickNamed("R Bracket",true);CHECK(g_capture_action==20);darkwatch::capture_result=input::kMouseWheelUp;darkwatch::capture_active=false;Frame();Frame();
  CHECK(g_controls_draft.bindings[20].keys[0]==input::kMouseWheelUp);
- ClickNamed("[",true);CHECK(g_capture_action==21);darkwatch::capture_result=input::kMouseWheelDown;darkwatch::capture_active=false;Frame();Frame();
+ ClickNamed("L Bracket",true);CHECK(g_capture_action==21);darkwatch::capture_result=input::kMouseWheelDown;darkwatch::capture_active=false;Frame();Frame();
  CHECK(g_controls_draft.bindings[21].keys[0]==input::kMouseWheelDown&&g_conflict_action<0);
  ClickNamed("J",true);darkwatch::capture_result=input::kMouseWheel;darkwatch::capture_active=false;Frame();Frame();CHECK(g_conflict_action>=20);
  ClickNamed("REPLACE");Frame();CHECK(g_controls_draft.bindings[1].keys[0]==input::kMouseWheel);
  CHECK(!g_controls_draft.bindings[20].keys[0]&&!g_controls_draft.bindings[21].keys[0]);
  // Assign a directional wheel over an existing legacy all-directions wheel binding.
- g_controls_draft.bindings[20].keys[0]=']';Frame();ClickNamed("]",true);
+ g_controls_draft.bindings[20].keys[0]=']';Frame();ClickNamed("R Bracket",true);
  darkwatch::capture_result=input::kMouseWheelUp;darkwatch::capture_active=false;Frame();Frame();CHECK(g_conflict_action==1);
  ClickNamed("REPLACE");Frame();CHECK(!g_controls_draft.bindings[1].keys[0]&&g_controls_draft.bindings[20].keys[0]==input::kMouseWheelUp);
  g_controls_draft.weapon_buttons[1]={12,13};SelectQuality("##carry all weapons",1,"On");ClickNamed("RESET DEFAULTS");
  CHECK(!g_controls_draft.carry_all_weapons&&g_controls_draft.bindings[20].keys[0]==']'&&g_controls_draft.bindings[21].keys[0]=='[');
  CHECK(g_controls_draft.weapon_buttons[1][0]==12&&g_controls_draft.weapon_buttons[1][1]==13);
  const auto previous_capture=g_capture_action;
- ClickNamed("]",true);CHECK(g_capture_action==previous_capture&&!darkwatch::capture_active&&g_controls_draft.bindings[20].keys[0]==']');
+ ClickNamed("R Bracket",true);CHECK(g_capture_action==previous_capture&&!darkwatch::capture_active&&g_controls_draft.bindings[20].keys[0]==']');
  // Controller navigation reaches the optional actions and cancels capture normally.
  darkwatch::controls=darkwatch::ControlsDefaults();OpenControls(1);io.AddMousePosEvent(-100,-100);PadFrames(1);
  Navigate(1,2,field_ids["##carry all weapons"]);PadTap(1,16);PadTap(1,2);PadTap(1,16);CHECK(g_controls_draft.carry_all_weapons);
@@ -1729,7 +1729,8 @@ class GraphicsUiTests(unittest.TestCase):
   ImGui::SetScrollY(list,0);Frame();Frame();
  };
  fixture_display={2560,1440};
- for(unsigned players:{1u,2u}){
+ for(unsigned mode:{0u,1u})for(unsigned players=1;players<=(mode?1u:2u);++players){
+  put(game+0xEC,mode);
   put(game+0x44,players);put(game+0x4C,players);put(game+0x50,players);
   for(unsigned i=0;i<players;i++){
    auto r=records+i*0x130;put(r+0x10C,i);put(r+0x114,i);put(r+0x118,0x15000+i*0x1000);put(r+0x128,1);
@@ -1762,6 +1763,7 @@ class GraphicsUiTests(unittest.TestCase):
    CHECK(popup && popup->Pos.y+popup->Size.y+4*MenuScale() <= panel->Pos.y+panel->Size.y-148*MenuScale());
    PadTap(port,2);PadTap(port,16);
    CHECK(cheats::options.load()==((1u<<(i+1))-1));
+   if(i==cheats::ConceptArt)CHECK(cheats::Enabled(cheats::ConceptArt)&&!cheats::Enabled(cheats::Blood));
   }
   auto* list=ImGui::FindWindowByName("Cheats")->DC.ChildWindows[0];
   CHECK(list->Scroll.y>=list->ScrollMax.y-2);
@@ -1769,7 +1771,10 @@ class GraphicsUiTests(unittest.TestCase):
   ClickNamed("DISABLE ALL");CHECK(!cheats::options.load());
   PadTap(port,32);CHECK(!g_open);HidePage();open();
   put(game+12,1);PadFrames(port);CHECK(!g_cheats&&!CampaignCheatsAvailable());
-  put(game+12,0);put(game+0xEC,3);CHECK(!CampaignCheatsAvailable());put(game+0xEC,0);
+  put(game+12,0);
+  for(unsigned invalid:{2u,3u,~0u}){put(game+0xEC,invalid);CHECK(!CampaignCheatsAvailable());}
+  if(players==2){put(game+0xEC,1);CHECK(!CampaignCheatsAvailable());}
+  put(game+0xEC,0);
   HidePage();
  }
 }

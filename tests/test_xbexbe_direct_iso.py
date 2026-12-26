@@ -147,6 +147,27 @@ int main(int argc,char**argv){
  h=Open("E:\\packfile.pck",0x20);CHECK(!FileFromHandle(h)->read_only);
  CHECK(Rename(h,"D:\\packfile.pck")==kAccessDenied);CHECK(CloseHandle(h));
  Read("E:\\packfile.pck","Save data");
+ // A read handle can have an update-capable host stream. Neither open API
+ // may let a size probe on that guest handle truncate a save.
+ for(bool by_open:{false,true}){
+  h=Open("E:\\packfile.pck",0x20,by_open);W64(0x600,1);
+  for(unsigned cls:{19u,20u})CHECK(Call(226,{h,0x220,0x600,8,cls})==kAccessDenied);
+  CHECK(CloseHandle(h));Read("E:\\packfile.pck","Save data");
+  Name("E:\\packfile.pck");
+  CHECK((by_open?Call(202,{0x200,0xC0110080,0x300,0x220,1,0x20}):
+                 Call(190,{0x200,0xC0110080,0x300,0x220,0,0x80,1,1,0x20}))==kSuccess);
+  h=R32(0x200);W64(0x600,9);CHECK(Call(226,{h,0x220,0x600,8,20})==kSuccess);
+  W64(0x600,5);CHECK(Call(226,{h,0x220,0x600,8,14})==kSuccess);
+  CHECK(Rename(h,"E:\\missing\\slot.pck")==kAccessDenied);
+  CHECK(Call(219,{h,0,0,0,0x1000,0x2000,4,0})==kSuccess);
+  CHECK(!std::memcmp(memory+0x2000,"data",4));
+  CHECK(Rename(h,"E:\\slot.pck")==kSuccess);
+  CHECK(!fs::exists(save.host));CHECK(Call(211,{h,0x220,0x240,8,14})==kSuccess&&R64(0x240)==9);
+  W64(0x280,5);CHECK(Call(236,{h,0,0,0,0x1000,0x2000,4,0x280})==kSuccess);
+  W64(0x600,4);CHECK(Call(226,{h,0x220,0x600,8,20})==kSuccess);
+  CHECK(CloseHandle(h));Read("E:\\slot.pck","Save");
+  Write(save.host,"Save data");
+ }
  SetGameFileOverlay(es.string());Read("D:\\packfile.pck","Spanish pack");
  Read("D:\\audioDlg.pck","Spanish dialogue");Read("D:\\Movies1.pck","Disc movie");
  Listing("packfile.pck",12);Listing("audioDlg.pck",16);Listing("Movies1.pck",10);

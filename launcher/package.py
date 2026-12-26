@@ -16,7 +16,7 @@ REFERENCE = REPO.parent / 'Urban Chaos Riot Response Recompiled'
 PYTHON = REFERENCE / '.tools/python'
 VS = Path('C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools')
 CRT = VS / 'VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT'
-VERSION = '0.8.9'
+VERSION = '0.9.0'
 RELEASE_PROFILE = {'name': 'release-candidate', 'diagnostics': False, 'strict_assets': True}
 PRIVATE_PROFILE = {'name': 'private-online-test', 'diagnostics': True, 'strict_assets': True}
 LAUNCHER = 'Darkwatch Darker Edition.exe'
@@ -47,12 +47,14 @@ Successful installs and updates remove superseded version folders. Unique older
 saves, settings, add-ons and unknown files are kept under GameData/preserved-user-data.
 Failed or cancelled installations keep the previous working version.
 
-Darkwatch: Darker Edition - 0.8.9
+Darkwatch: Darker Edition - 0.9.0
 
 Community credits
 @Alcostrider suggested #71-76 and shared five patches for aiming, jump-cancel
 look, Coyote controls and hit markers. The patch headers credit Claude.
 @shadowcla02 suggested field of view in degrees (#77).
+NeroNight reported the Showdown Animatic unlock issue. This update includes
+selected XboxXBERecomp fixes from TGP482 and Joshhhuaaa.
 
 UPDATING FROM 0.8.2
 The 0.8.2 built-in updater cannot accept the new RecompLauncher files. Close the
@@ -66,10 +68,11 @@ folder. Its managed mode disables our self-updater; standalone updates remain
 available in this new launcher. Linux/Proton remains experimental.
 
 Matching Windows and experimental Linux/Proton packages. Co-op remains BETA.
-Open Pause > Controls > Cheats during a solo or local co-op campaign.
+Open Cheats from the main menu or pause a solo, Gunslinger or local co-op game.
 Changes apply to both local players. Disable All turns off every switch.
 Switches reset on exit. Weapons and progress may remain in saved games.
 Unlock All Chapters takes effect the next time you open Chapter Select.
+Unlock Concept Art shows all entries in Extras without changing your profile.
 Online play and split-screen versus have no Cheats menu.
 Keep using the existing separate 0.7 HD texture pack; no new pack or
 reinstallation is needed for this update. Older HD packs remain compatible
@@ -234,6 +237,10 @@ you also install Spanish from your supported European PS2 ISO. This fan
 translation does not provide Portuguese dubbing or translated movie pictures.
 The optional text is included; no additional disc is needed beyond your Xbox
 installation. Your English and Spanish choices remain available.
+For Russian text and subtitles, use Manage > Download and Install Russian.
+The launcher downloads the separate translation ZIP from GitHub and verifies it.
+Select Русский in Game Language. You can play offline after installation.
+Voices stay in English. No PS2 disc is needed.
 See licenses/ for dependency notices and artwork sources.
 ''',
     'licenses/DEPENDENCIES.txt': '''XboxXBERecomp by TGP482 (MIT): https://github.com/TGP482/Xbox-XBERecomp
@@ -312,6 +319,7 @@ def sources(private_online=False):
         'payload/language_pack.py': HERE / 'language_pack.py',
         'payload/portuguese-catalog.json': HERE / 'portuguese-catalog.json',
         'payload/portuguese-text.zip': HERE / 'portuguese-text.zip',
+        'payload/russian-catalog.json': HERE / 'russian-catalog.json',
         'payload/ps2_spanish.py': HERE / 'ps2_spanish.py',
         'payload/ps2_text.py': HERE / 'ps2_text.py',
         'payload/ps2-spanish-corrections.json': HERE / 'ps2-spanish-corrections.json',
@@ -414,6 +422,8 @@ def check_sources(plan, private_online=False):
             check_ps2_text(plan, build, language, name)
     if 'payload/portuguese-catalog.json' in plan:
         check_portuguese_text(plan, build)
+    if 'payload/russian-catalog.json' in plan:
+        check_translation(plan, build, 'ru', 'Russian')
     for name, source in plan.items():
         safe_relative(name)
         if not source.is_file() or source.is_symlink() or source.is_junction():
@@ -451,30 +461,46 @@ def check_ps2_text(plan, build, language, name):
 
 
 def check_portuguese_text(plan, build):
+    check_translation(plan, build, 'pt-BR', 'Portuguese')
+
+
+def check_translation(plan, build, code, label):
     """Only the reviewed translated-text resource may accompany the fan catalog."""
     import language_pack
     import ps2_text
-    catalog = language_pack.Catalog(plan['payload/portuguese-catalog.json'].read_bytes())
-    if catalog.language != 'pt-BR' or set(catalog.files) != {'language_text.bin'}:
-        raise ValueError('Expected a text-only Portuguese catalog.')
+    raw = plan[f'payload/{label.lower()}-catalog.json'].read_bytes()
+    catalog = language_pack.Catalog(raw)
+    if catalog.language != code or set(catalog.files) != {'language_text.bin'}:
+        raise ValueError(f'Expected a text-only {label} catalog.')
     row = catalog.files['language_text.bin']
-    with zipfile.ZipFile(plan['payload/portuguese-text.zip']) as archive:
+    key = f'payload/{label.lower()}-text.zip'
+    if code == 'ru':
+        from prepare_ru_catalog import PACK_URL
+        # Validate the separately published ZIP without adding it to either client.
+        path = HERE / 'russian-text.zip'
+        expected = {'asset_url': PACK_URL, 'asset_size': path.stat().st_size,
+                    'asset_digest': 'sha256:' + sha(path)}
+        if key in plan or json.loads(raw).get('download') != expected:
+            raise ValueError('Russian download differs from the standalone translation ZIP.')
+    else:
+        path = plan[key]
+    with zipfile.ZipFile(path) as archive:
         if archive.namelist() != ['language_text.bin'] or archive.infolist()[0].file_size != row['size']:
-            raise ValueError('Unexpected Portuguese translation payload.')
+            raise ValueError(f'Unexpected {label} translation payload.')
         entry = archive.infolist()[0]
         mode = entry.external_attr >> 16
         if (entry.flag_bits & 1 or stat.S_ISLNK(mode) or
                 (stat.S_IFMT(mode) and not stat.S_ISREG(mode)) or
                 entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
-            raise ValueError('Unsupported Portuguese translation entry.')
+            raise ValueError(f'Unsupported {label} translation entry.')
         text = archive.read('language_text.bin')
     if hashlib.sha256(text).hexdigest() != row['sha256'] or not text.startswith(ps2_text.MAGIC):
-        raise ValueError('Portuguese text differs from its reviewed catalog.')
+        raise ValueError(f'{label} text differs from its reviewed catalog.')
     recorded = {row['path']: row['sha256'] for row in build.get('host_sources', {}).get('files', [])}
-    for name in ('language.cpp', 'language_portuguese.h'):
+    for name in ('language.cpp', f'language_{label.lower()}.h'):
         source = 'xbexbe/src/common/' + name
         if recorded.get(source) != sha(REPO / source):
-            raise ValueError('Portuguese text reader differs from the runtime build; rebuild it first.')
+            raise ValueError(f'{label} text reader differs from the runtime build; rebuild it first.')
 
 
 def check_character_catalog(plan, build):
@@ -558,7 +584,7 @@ def assemble(output, private_online=False):
     files = {name: sha(output / name) for name in set(plan) | set(GENERATED)}
     audit(output, files, disc_hashes(output))
     if private_online:
-        note = ('0.8.9 ONLINE CO-OP TEST CANDIDATE - NOT A PUBLIC RELEASE\n\n'
+        note = ('0.9.0 ONLINE CO-OP TEST CANDIDATE - NOT A PUBLIC RELEASE\n\n'
                 'ONLINE PLAY IS EARLY / EXPERIMENTAL AND STILL HAS KNOWN ISSUES.\n'
                 'Expect bugs and synchronization problems; online campaign play is not yet reliable.\n\n'
                 'Online setup is integrated into Multiplayer > Online Co-op or Online Multiplayer.\n'

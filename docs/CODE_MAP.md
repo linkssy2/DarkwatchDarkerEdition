@@ -32,6 +32,9 @@
 | `launcher/ps2_*.py`, `language_pack.py`, language catalogs | Local import of text, dialogue and compatible movie audio from supported PS2 discs. |
 | `launcher/release_check.py`, `release_download.py`, `release_update.py` | Release discovery, verified download and managed-file update with rollback. |
 | `launcher/linux/`, `tools/package_linux.py` | Experimental Proton launcher and exact Windows-payload packaging. |
+| `cheats.*`, `campaign_replay.*` | Offline Gunslinger cheats, session-only art access and Showdown Animatic eligibility. |
+| `tools/russian-translation.json`, `tools/prepare_ru_catalog.py` | Editable Russian text and compiler for the launcher pack. |
+| `language_russian.h`, `russian_encoding.h`, `russian_font.h` | PC menu strings, native character mapping and Cyrillic glyphs. |
 | `tools/intake.py`, `scripts/` | Disc parsing/extraction and native/launcher build entrypoints. |
 | `scripts/release_source.py` | Checks that an audited source inventory exactly matches the public main commit and release tag before publication. |
 | `.github/ISSUE_TEMPLATE/` | Bug-report and feature-request forms. |

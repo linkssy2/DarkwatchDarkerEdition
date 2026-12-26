@@ -348,6 +348,21 @@ call = "DarkwatchSuperJump"
 at = 0x000E6BF3
 call = "DarkwatchCheatChapters"
 
+# Gunslinger checks chapter eligibility in Extras, then builds a mode-8 list.
+[[hook]]
+at = 0x000E95B6
+call = "DarkwatchCheatGunslingerEntry"
+
+[[hook]]
+at = 0x000E6AC0
+call = "DarkwatchCheatGunslingerChapters"
+on_true = 0x000E6AC5
+
+# Extras copies each native Concept Art eligibility result into a temporary row.
+[[hook]]
+at = 0x000CD3C7
+call = "DarkwatchCheatConceptArt"
+
 # Contextual Crouch at the native jump/drop decision; original duration gate retained.
 # Original behavior verified in private regression evidence.
 [[hook]]
@@ -839,6 +854,12 @@ on_true = 0x001EC6C5
 at = 0x001E9885
 call = "DarkwatchMenuInput"
 after = true
+
+# The Right Train, after the completion check. CD271 also serves unrelated awards.
+[[hook]]
+at = 0x000CD26D
+call = "DarkwatchShowdownDeadeye"
+on_true = 0x000CD273
 
 # Preserve campaign progress before the original chapter-restart callback.
 [[hook]]

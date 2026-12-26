@@ -16,7 +16,6 @@ import zipfile
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "launcher"))
 sys.path.insert(0, str(ROOT / 'launcher'))
 
 
@@ -95,12 +94,21 @@ std::ofstream f(a[2],std::ios::binary);f<<"synthetic HD pack";return f?0:3;}
 if(n==2&&!std::strcmp(a[1],"--prepare-shaders")){
  std::string mode=std::getenv("WORKER_SHADER_MODE")?std::getenv("WORKER_SHADER_MODE"):"warm";
  if(mode=="silent")return 0;
+ if(mode=="startup" || mode=="transient" || mode=="reported" || mode=="partial"){
+  std::cout<<R"({"state":"shader_prepare","completed":0,"total":2,"progress":0})"<<std::endl;
+  if(mode=="reported"){std::cerr<<"fixture read error";return 1;}
+  if(mode=="startup")return 1;
+  if(mode=="transient" && !std::filesystem::exists("started.fixture")){
+   std::ofstream("started.fixture")<<"started";return 1;
+  }
+ }
  if(mode=="fail"){std::cerr<<"fixture shader failure";return 7;}
  if(mode=="error"){std::cout<<R"({"state":"error","message":"fixture native shader error"})"<<std::endl;return 7;}
  if(mode=="oversize"){std::cout<<std::string(20000,'x')<<std::endl;return 0;}
  if(mode!="warm"){
   std::filesystem::create_directory("cache");std::ofstream("cache/prepared.fixture")<<"one completed job";
   std::cout<<R"({"state":"shader_prepare","completed":1,"total":2,"progress":50})"<<std::endl;
+  if(mode=="partial")return 1;
   if(mode=="repeat")std::cout<<R"({"state":"shader_prepare","completed":1,"total":2,"progress":50})"<<std::endl;
   if(mode=="wait")std::this_thread::sleep_for(std::chrono::seconds(20));
   if(mode!="incomplete")std::cout<<R"({"state":"shader_prepare","completed":2,"total":2,"progress":100})"<<std::endl;
@@ -1745,6 +1753,21 @@ std::ofstream f("worker-ran.txt"); f<<"harmless launcher fixture"; return f?0:4;
         self.assertFalse(any(event["event"] == "shader_prepare" for event in self.events))
         self.assertTrue(any(event["event"] == "shader_ready" for event in self.events))
         self.assertTrue((prepared / "worker-ran.txt").is_file())
+
+    def test_shader_startup_retries_only_a_silent_initial_exit_once(self):
+        current = self.install_disc()
+        for mode, expected, failure in (("transient", 2, None), ("startup", 2, "0 of 2 .*00000001"),
+                                        ("reported", 1, "fixture read error"), ("partial", 1, "1 of 2")):
+            with self.subTest(mode=mode), patch.dict(os.environ, {"WORKER_SHADER_MODE": mode}):
+                self.events.clear()
+                if failure:
+                    with self.assertRaisesRegex(setup.SetupError, failure):
+                        self.backend.prepare_shaders(current)
+                else:
+                    self.backend.prepare_shaders(current)
+                    self.assertEqual(self.events[-1]["event"], "shader_ready")
+                starts = [e for e in self.events if e["event"] == "shader_prepare" and e["completed"] == 0]
+                self.assertEqual(len(starts), expected)
 
     def test_failed_or_incomplete_shaders_never_start_the_game_or_publish_import(self):
         current = self.install_disc()

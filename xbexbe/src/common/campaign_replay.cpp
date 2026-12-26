@@ -140,6 +140,13 @@ uint32_t SaveSource(X86Context& ctx, uint8_t* base, uint32_t source) {
 }
 } // namespace
 
+bool DarkwatchShowdownDeadeye(X86Context& ctx, uint8_t* base) {
+    // FB51D keeps only the highest difficulty. Let Deadeye take the success
+    // branch before CD26D checks for exactly Shootist on a completed chapter.
+    uint32_t best;
+    return Read(base, uint64_t(ctx.ecx) + 0x10, best) && best == 3;
+}
+
 bool DarkwatchCampaignReplayBegin(X86Context& ctx, uint8_t* base) {
     // Native chapter-restart confirmation, after its prologue but before CA907.
     uint32_t type, menu, selected, mode;

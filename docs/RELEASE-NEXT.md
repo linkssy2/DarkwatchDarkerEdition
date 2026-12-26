@@ -1,3 +1,3 @@
-# Release 0.8.9
+# Release 0.9.0
 
-See [release notes](RELEASE-0.8.9.md). Linux/Proton remains experimental.
+See [release notes](RELEASE-0.9.0.md). Linux/Proton and online multiplayer remain experimental.

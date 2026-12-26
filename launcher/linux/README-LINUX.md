@@ -1,4 +1,4 @@
-# Darkwatch: Darker Edition 0.8.9 — Experimental Linux / Proton
+# Darkwatch: Darker Edition 0.9.0 — Experimental Linux / Proton
 
 **Online play is early / experimental and still has known issues.** Player Two
 enemy hits can fail; enemy, ragdoll, event and cutscene synchronization remain
@@ -424,6 +424,22 @@ work with the Steam setup route in place of `--play`. English remains `en`.
 Unsupported or changed discs are rejected without replacing existing files.
 Language imports use the source PS2 stereo movie mix where it matches the Xbox
 movie; incompatible edits retain the original movie.
+
+## Russian
+
+In Manage installation, choose Download and Install Russian, then Language and
+Русский. The launcher downloads the separate translation ZIP from GitHub and
+verifies it before installation. You can play offline afterward.
+You can also run the following commands with the game closed.
+
+```sh
+./Darkwatch.sh --install-russian
+./Darkwatch.sh --set-language ru
+```
+
+This optional pack provides Russian text and subtitles with English voices.
+No PS2 disc is needed. Run the install command again to repair the pack, or
+choose English with `./Darkwatch.sh --set-language en`.
 
 ## Brazilian Portuguese
 

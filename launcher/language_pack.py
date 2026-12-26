@@ -15,8 +15,9 @@ import zlib
 from gameplay_hd import checked, remove_tree
 
 DIRECTORY = "language/es"
-LANGUAGES = {"es": "Spanish", "fr": "French", "de": "German", "it": "Italian", "pt-BR": "Brazilian Portuguese"}
-DISC_LANGUAGES = {code: name for code, name in LANGUAGES.items() if code != "pt-BR"}
+LANGUAGES = {"es": "Spanish", "fr": "French", "de": "German", "it": "Italian", "pt-BR": "Brazilian Portuguese", "ru": "Russian"}
+TEXT_LANGUAGES = {"pt-BR": "Portuguese", "ru": "Russian"}
+DISC_LANGUAGES = {code: name for code, name in LANGUAGES.items() if code not in TEXT_LANGUAGES}
 SETTINGS = "darkwatch_xbe_settings.toml"
 ALLOWED = {"language_text.bin", "assets/audioDlg.pck", "assets/audioMu2.pck",
            *("assets/Movies%d.pck" % n for n in range(1, 5))}
@@ -108,6 +109,8 @@ class Catalog:
         if not folder.exists():
             return False
         media = {name.removeprefix("assets/") for name in self.files if name.startswith("assets/")}
+        if self.language in TEXT_LANGUAGES and checked(folder, "assets").exists():
+            return False
         if media:
             assets = checked(folder, "assets")
             if not assets.is_dir() or {path.name for path in assets.iterdir()} != media:

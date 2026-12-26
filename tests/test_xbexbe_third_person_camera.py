@@ -14,8 +14,11 @@ import sys
 import tempfile
 import unittest
 
-from capstone import Cs, CS_ARCH_X86, CS_MODE_32
-from test_gpu_software_notifications import XBE_SHA256, xbe_bytes
+try:
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_32
+except ImportError:
+    raise unittest.SkipTest("Install capstone for original camera checks")
+from local_disc import XBE_SHA256, xbe_bytes
 from test_xbexbe_io_apc import function
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +45,7 @@ def body(part, start):
                     f"X86_FUNC(__imp__sub_{start:08X}) {{")
 
 
+@unittest.skipUnless((ROOT / "game_files/default.xbe").is_file(), "Local disc extraction required")
 class ThirdPersonCameraTests(unittest.TestCase):
     def test_original_ragdoll_root_and_world_translation(self):
         image = (ROOT / "game_files/default.xbe").read_bytes()
@@ -69,9 +73,9 @@ class ThirdPersonCameraTests(unittest.TestCase):
 
     def test_native_first_person_body_pass_fields(self):
         image=(ROOT/'game_files/default.xbe').read_bytes()
-        self.assertEqual(xbe_bytes(image,0x82405,15),bytes.fromhex('8b44240489416ce8ccfeffffc20400'))
-        self.assertEqual(xbe_bytes(image,0xAF619,6),bytes.fromhex('8b4008894138'))
-        self.assertEqual(xbe_bytes(image,0xAFEF1,6),bytes.fromhex('c70670294200'))
+        self.assertEqual(hashlib.sha256(xbe_bytes(image,0x82405,15)).hexdigest(), "26406e5fee9d8a15540b4472c72fef387a8333bc1f57988690a97e3b15054a2a")
+        self.assertEqual(hashlib.sha256(xbe_bytes(image,0xAF619,6)).hexdigest(), "e6671b3b17597dee521e590508070d33388df63374429bbafaf6e11a70fea952")
+        self.assertEqual(hashlib.sha256(xbe_bytes(image,0xAFEF1,6)).hexdigest(), "3fc23cbcc252ce2485599a6fe98db2afc43727c31df4c849961f1b11368b1bb8")
 
     def test_original_head_joint_identity(self):
         sys.path.insert(0, str(ROOT / "launcher"))

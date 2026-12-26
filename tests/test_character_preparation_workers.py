@@ -17,6 +17,31 @@ import third_person_animation as animation
 
 
 class DeferredPreparationTests(unittest.TestCase):
+    def test_unhashable_dict_inside_worker_decode_retries_the_retained_reload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            worker = campaign.character_workers
+            # EMPTY_DICT, EMPTY_DICT, NONE, SETITEM attempts {{}: None}.
+            data = b'\x80\x05}}Ns.'
+            path = Path(folder) / 'reload.pickle'
+            path.write_bytes(data)
+            path.with_suffix('.raw').write_bytes(b'')
+            future = Future()
+            future.reload_input = SimpleNamespace(bake=lambda: b'parent')
+            future.set_result((str(path), len(data), hashlib.sha256(data).hexdigest()))
+            with self.assertRaises(worker.ReconstructionError) as cause:
+                worker.result(future)
+            self.assertIsInstance(cause.exception.__cause__, TypeError)
+            self.assertEqual(campaign._resolve_reload(future), b'parent')
+            self.assertFalse(hasattr(future, 'reload_input'))
+
+            # An identical error raised by conversion itself must still surface.
+            future = Future()
+            future.reload_input = SimpleNamespace(bake=lambda: b'parent')
+            future.set_exception(TypeError("unhashable type: 'dict'"))
+            with self.assertRaises(TypeError):
+                campaign._resolve_reload(future)
+            self.assertFalse(hasattr(future, 'reload_input'))
+
     def test_reload_reconstruction_falls_back_only_for_decode_errors(self):
         for error in (campaign.character_workers.ReconstructionError('decode'), ValueError('bad digest')):
             future = Future()

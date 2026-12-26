@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = r'''
@@ -149,6 +150,37 @@ int main(){
  CHECK(std::string(Guest("0% = off. 100% = original size.")).find(char(0xDF))!=std::string::npos);
  localeTest("it",copy_italian,[](const auto& r){return r.italian;});
  CHECK(std::string(Guest("DISPLAY MODE")).find(char(0xC0))!=std::string::npos);
+ toml::table ru{{"language",toml::table{{"text","ru"}}}};
+ Load(&ru);CHECK(!Russian()&&std::string(Code())=="ru");
+ Save(&saved);CHECK(saved["language"]["text"].value_or(std::string{})=="ru");
+ target=root/"language/ru/language_text.bin";
+ std::filesystem::create_directories(target.parent_path()/"assets");
+ CHECK(Initialize(root)&&Russian()&&Translated()&&MediaDirectory(root).empty());
+ CHECK(catalogue.size()==2813);
+ auto encoded=[](const char* text){
+  std::string result;
+  for(const auto* p=reinterpret_cast<const unsigned char*>(text);*p;){
+   unsigned c=*p++;
+   if(c>=128){
+    CHECK((c==0xd0||c==0xd1)&&(*p&0xc0)==0x80);
+    c=((c&31)<<6)|(*p++&63);
+    unsigned slot=darkwatch::russian::Encode(c);
+    CHECK(slot&&darkwatch::russian::Index(slot)==(c==0x401||c==0x451?32:int((c-0x410)%32)));
+    c=slot;
+   }
+   result+=char(c);
+  }
+  return result;
+ };
+ for(const auto& row:copy_russian){
+  CHECK(std::string(Text(row.english))==row.russian);
+  CHECK(std::string(Guest(row.english))==encoded(row.russian));
+ }
+ CHECK(Translate("LVL_RIDE","The Right Train")==encoded("Нужный поезд"));
+ CHECK(Translate("LVL_RIDE","Wrong chapter").empty());
+ CHECK(std::string(Text("cheats"))=="Читы");
+ write("DWES0003");CHECK(!Initialize(root)&&!Russian()&&!Translated());
+ CHECK(std::string(Text("CHEATS"))=="CHEATS");
  Load(&es);CHECK(Initialize(root)&&Spanish()&&MediaDirectory(root)==root/"language/es/assets");
  Load(&pt);CHECK(Initialize(root)&&Portuguese()&&MediaDirectory(root)==root/"language/es/assets");
  Load(&en);CHECK(Initialize(root)&&!Translated()&&MediaDirectory(root).empty()&&std::string(Code())=="en");
@@ -160,7 +192,7 @@ int main(){
  Load(&unknown);CHECK(Initialize(root)&&!Translated());
  // An invalid requested locale never applies a previously loaded catalogue.
  Load(&invalid);CHECK(Initialize(root)&&!Spanish());Load(nullptr);CHECK(Initialize(root)&&!Spanish());
- std::puts("PASS v1/v3 bounds/truncation/duplicates, exact contexts, six-locale selection/media isolation and 1500 stable custom host/guest strings");
+ std::puts("PASS v1/v3 bounds, exact contexts, seven-locale selection, media isolation and host/guest string encodings");
 }
 '''
 
@@ -172,6 +204,15 @@ class LanguageTests(unittest.TestCase):
                     for row in re.findall(r'\{"((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\}', text)]
         keys = [key for key, _ in rows('portuguese')]
         self.assertEqual(len(keys), 357)
+        russian = rows('russian')
+        self.assertTrue(set(keys + ['CHEATS', 'ONLINE CO-OP', 'AIM DEADZONE']) <= dict(russian).keys())
+        self.assertEqual(len({key.casefold() for key, _ in russian}), len(russian))
+        for key, translated in russian:
+            self.assertTrue(translated.strip(), key)
+            # These punctuation marks fall back to '?' in the Xbox atlas.
+            self.assertFalse(set(translated).intersection('&/<>[\\]{}|`'), key)
+            for pattern in (r'%[sdu]', r'\^[a-zA-Z0-9_]+', r'\n'):
+                self.assertEqual(re.findall(pattern, key), re.findall(pattern, translated), key)
         for locale, expected in {
             'portuguese': ('Ultrapanorâmico 21:9', 'Superultrapanorâmico 32:9', 'Tela ampla 16:10'),
             'french': ('Ultra-large 21:9', 'Super ultra-large 32:9', 'Écran large 16:10'),
@@ -208,6 +249,11 @@ class LanguageTests(unittest.TestCase):
                 "-I", str(ROOT / "build/xbexbe/_deps/tomlplusplus-src/include"), str(source), "-o", str(exe)],
                 capture_output=True, text=True, timeout=90)
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+            path = folder / "language/ru/language_text.bin"
+            path.parent.mkdir(parents=True)
+            with zipfile.ZipFile(ROOT / "launcher/russian-text.zip") as archive:
+                self.assertEqual(archive.namelist(), [path.name])
+                path.write_bytes(archive.read(path.name))
             run = subprocess.run([str(exe)], cwd=folder, capture_output=True, text=True, timeout=15)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             print(run.stdout.strip())

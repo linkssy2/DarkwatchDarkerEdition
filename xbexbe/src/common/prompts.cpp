@@ -5,6 +5,8 @@
 #include "hd_ui_assets.h"
 #include "hd_ui_font.h"
 #include "portuguese_font.h"
+#include "russian_encoding.h"
+#include "russian_font.h"
 #include "app/app.h"
 #include "core/log.h"
 #include "core/diag.h"
@@ -484,7 +486,11 @@ constexpr AccentSource kAccentSources[]{
     {94200708,2806,0xa04471ff903bead8ull,94020788,94020788,"xboxstandard"},
     {94203526,2386,0x72e4289df33ceae4ull,94087476,94020788,"xboxstandardglow"},
 };
-struct AccentFont { std::vector<uint8_t> metadata; std::array<Glyph,2> glyphs{}; };
+constexpr unsigned kRussianLetters=std::size(darkwatch::russian::codes);
+unsigned ExtraCode(bool russian,unsigned i) {
+    return russian?darkwatch::russian::codes[i]:(i?0xD5:0xC3);
+}
+struct AccentFont { std::vector<uint8_t> metadata; std::array<Glyph,kRussianLetters> glyphs{}; };
 std::array<AccentFont,std::size(kAccentSources)> g_accent_fonts{};
 const uint8_t* AccentGlyph(std::span<const uint8_t> metadata,unsigned code) {
     if(metadata.size()<418)return nullptr;
@@ -507,8 +513,10 @@ bool AccentPixels(uint32_t offset,std::vector<uint8_t>& pixels,const darkwatch::
           {native.data()+92,asset->palette_bytes},pixels);
 }
 bool BuildAccentAtlas(PromptHd& atlas) {
-    atlas.height=32;atlas.scale=4;atlas.original.assign(kAtlasWidth*atlas.height*4,0);
+    const bool russian=darkwatch::language::Russian();
+    atlas.height=russian?256:32;atlas.scale=4;atlas.original.assign(kAtlasWidth*atlas.height*4,0);
     std::vector<darkwatch::hd_ui::FontCell> contour_cells;
+    unsigned y=1;
     for(unsigned i=0;i<std::size(kAccentSources);++i) {
         const auto& source=kAccentSources[i];auto& font=g_accent_fonts[i];
         font.metadata.resize(source.bytes);
@@ -522,12 +530,19 @@ bool BuildAccentAtlas(PromptHd& atlas) {
         else if(!AccentPixels(source.core,core,core_asset)||asset->width!=core_asset->width||asset->height!=core_asset->height)return false;
         auto cell=[&](const uint8_t* g) { return darkwatch::portuguese_font::Cell{
             Float(g)*asset->width,Float(g+4)*asset->height,Float(g+8)*asset->width,Float(g+12)*asset->height}; };
-        for(unsigned j=0;j<2;++j) {
-            const auto* g=AccentGlyph(font.metadata,j?'O':'A');if(!g)return false;
+        // One row per face for Cyrillic, with a transparent gutter between cells.
+        unsigned row_height=0;
+        for(unsigned j=0;j<(russian?kRussianLetters:2);++j) {
+            const auto* g=AccentGlyph(font.metadata,russian?darkwatch::russian_font::Donor(j):(j?'O':'A'));
+            if(!g)return false;
             darkwatch::portuguese_font::Image letter;
-            if(!darkwatch::portuguese_font::Compose(asset->width,asset->height,pixels,core,cell(g),cell(n),cell(nt),letter)||
-               letter.width>30||letter.height>30)return false;
-            const unsigned x=(i*2+j)*32+1,y=1;
+            if(russian) {
+                if(!darkwatch::russian_font::Compose(j,asset->width,asset->height,pixels,core,cell(g),
+                                                      source.texture==93457588,letter))return false;
+            } else if(!darkwatch::portuguese_font::Compose(asset->width,asset->height,pixels,core,cell(g),cell(n),cell(nt),letter))return false;
+            const unsigned x=russian?j*31+1:(i*2+j)*32+1;
+            if(letter.width>(russian?29:30)||y+letter.height>=atlas.height)return false;
+            row_height=std::max(row_height,letter.height);
             for(unsigned row=0;row<letter.height;++row)
                 std::memcpy(atlas.original.data()+((y+row)*kAtlasWidth+x)*4,
                             letter.bgra.data()+row*letter.width*4,letter.width*4);
@@ -538,6 +553,7 @@ bool BuildAccentAtlas(PromptHd& atlas) {
                 (y+r.y1-std::floor(r.y0))/atlas.height},0,0};
             if(source.core==source.texture)contour_cells.push_back({float(x),float(y),float(x+letter.width),float(y+letter.height)});
         }
+        if(russian)y+=row_height+2;
     }
     // Independent original-density guest art and four-times host artwork.
     // Existing glyphs and all foreign-language glyph slots remain untouched.
@@ -583,32 +599,42 @@ constexpr TitleLetter kTitleLetters[]{
     {0xD9,'U',0xD9},{0xDA,'U',0xDA},{0xDB,'U',0xDB},{0xDC,'U',0xDC}
 };
 std::vector<uint8_t> g_title_metadata;
-std::array<Glyph,std::size(kTitleLetters)> g_title_glyphs{};
+std::array<Glyph,kRussianLetters> g_title_glyphs{};
 bool TitleTextureName(const uint8_t* base,uint32_t texture) {
     return Span(base,uint64_t(texture)+16,6)&&
         (!std::memcmp(base+texture+16,"title",6)||!std::memcmp(base+texture+16,"Title",6));
 }
 bool BuildTitleAtlas(PromptHd& atlas) {
+    const bool russian=darkwatch::language::Russian();
     g_title_metadata.resize(937);std::vector<uint8_t> donor_meta(2113),pixels,donor;
     const darkwatch::hd::Asset *asset=nullptr,*donor_asset=nullptr;
     if(!Package(93493633,g_title_metadata)||Hash(g_title_metadata)!=0x38b7e4e87907f30eull||
-       !Package(93491508,donor_meta)||Hash(donor_meta)!=0x54a549c2ef9bc6e0ull||
-       !AccentPixels(93423668,pixels,asset)||!AccentPixels(93457588,donor,donor_asset))return false;
+       !AccentPixels(93423668,pixels,asset))return false;
+    if(!russian&&(!Package(93491508,donor_meta)||Hash(donor_meta)!=0x54a549c2ef9bc6e0ull||
+                  !AccentPixels(93457588,donor,donor_asset)))return false;
     atlas.height=32;atlas.scale=4;atlas.original.assign(kAtlasWidth*atlas.height*4,0);
     std::vector<darkwatch::hd_ui::FontCell> cells;
     auto cell=[](const uint8_t* g,const darkwatch::hd::Asset& a) {return darkwatch::portuguese_font::Cell{
         Float(g)*a.width,Float(g+4)*a.height,Float(g+8)*a.width,Float(g+12)*a.height};};
-    for(unsigned i=0;i<std::size(kTitleLetters);++i) {
-        const auto& letter=kTitleLetters[i];const int index=int16_t(U16(g_title_metadata.data()+36+letter.plain*2));
+    for(unsigned i=0;i<(russian?kRussianLetters:std::size(kTitleLetters));++i) {
+        const unsigned code=russian?darkwatch::russian_font::Donor(i):kTitleLetters[i].plain;
+        const int index=int16_t(U16(g_title_metadata.data()+36+code*2));
         if(index<0||index>=29)return false;
         const auto* original=g_title_metadata.data()+292+index*21;
-        const auto* plain=AccentGlyph(donor_meta,letter.donor==0xD1?'N':letter.plain);
-        const auto* accented=AccentGlyph(donor_meta,letter.donor);if(!plain||!accented)return false;
         darkwatch::portuguese_font::Image image;
-        if(!darkwatch::portuguese_font::ComposeHeading(asset->width,asset->height,pixels,cell(original,*asset),
-            donor_asset->width,donor_asset->height,donor,cell(plain,*donor_asset),cell(accented,*donor_asset),
-            letter.code==0xC7,image)||image.width>30||image.height>30)return false;
-        const unsigned x=i*32+1,y=1;
+        if(russian) {
+            if(!darkwatch::russian_font::Compose(i,asset->width,asset->height,pixels,pixels,
+                                                  cell(original,*asset),true,image))return false;
+        } else {
+            const auto& letter=kTitleLetters[i];
+            const auto* plain=AccentGlyph(donor_meta,letter.donor==0xD1?'N':letter.plain);
+            const auto* accented=AccentGlyph(donor_meta,letter.donor);if(!plain||!accented)return false;
+            if(!darkwatch::portuguese_font::ComposeHeading(asset->width,asset->height,pixels,cell(original,*asset),
+                donor_asset->width,donor_asset->height,donor,cell(plain,*donor_asset),cell(accented,*donor_asset),
+                letter.code==0xC7,image))return false;
+        }
+        if(image.width>(russian?29:30)||image.height>30)return false;
+        const unsigned x=i*(russian?31:32)+1,y=1;
         for(unsigned row=0;row<image.height;++row)std::memcpy(atlas.original.data()+((y+row)*kAtlasWidth+x)*4,
             image.bgra.data()+row*image.width*4,image.width*4);
         const auto r=cell(original,*asset);
@@ -650,7 +676,8 @@ bool ExtendTitleFont(X86Context& ctx,uint8_t* base,uint32_t font,uint32_t list,u
     // Match native loader127538 and destructor126A68 ownership of the signed16 map.
     const uint32_t extension=Call(ctx,allocate,{126,0x30190});if(!extension)return false;
     if(!Span(base,extension,126)){Call(ctx,release,{extension});return false;}
-    const unsigned extra=unsigned(std::size(kTitleLetters));
+    const bool russian=darkwatch::language::Russian();
+    const unsigned extra=russian?kRussianLetters:unsigned(std::size(kTitleLetters));
     const uint32_t records=Call(ctx,0x138190,{list,extra,0x30190});
     if(!records||!Span(base,records,extra*32)||records!=uint64_t(U32(base+list))+29*32||U32(base+list+4)!=29+extra) {
         Call(ctx,release,{extension});return false;
@@ -658,7 +685,8 @@ bool ExtendTitleFont(X86Context& ctx,uint8_t* base,uint32_t font,uint32_t list,u
     std::memset(base+extension,0xFF,126);
     for(unsigned i=0;i<extra;++i) {
         std::memcpy(base+records+i*32,&g_title_glyphs[i],32);
-        const int16_t index=int16_t(29+i);std::memcpy(base+extension+(kTitleLetters[i].code-161)*2,&index,2);
+        const unsigned code=russian?darkwatch::russian::codes[i]:kTitleLetters[i].code;
+        const int16_t index=int16_t(29+i);std::memcpy(base+extension+(code-161)*2,&index,2);
     }
     const uint32_t fields[]{161,63,extension,29+extra};std::memcpy(base+font+0x124,fields,sizeof(fields));
     added.data=U32(base+list);added.extra=extra;added.prompts=false;return true;
@@ -742,8 +770,9 @@ void DarkwatchPromptFont(X86Context& ctx,uint8_t* base) {
        !Read(base,uint64_t(font)+0x130,count)||count!=listcount||count<16||count>512||!Span(base,data,uint64_t(count)*32)||
        !Read(base,uint64_t(font)+0x14,texture)||!texture){TraceFont(base,font,3);return;}
     const bool prompts=TextureName(base,texture),portuguese=darkwatch::language::Portuguese();
+    const bool russian=darkwatch::language::Russian();
     const bool title=darkwatch::language::Translated()&&TitleTextureName(base,texture);
-    if(!prompts&&!portuguese&&!title){TraceFont(base,font,4);return;}
+    if(!prompts&&!portuguese&&!russian&&!title){TraceFont(base,font,4);return;}
     TraceFont(base,font,0);
     Refresh(base);
     auto it=std::find_if(g_fonts.begin(),g_fonts.end(),[&](const Font& f){return f.address==font;});
@@ -760,16 +789,22 @@ void DarkwatchPromptFont(X86Context& ctx,uint8_t* base) {
         }
         if(prompts&&!EnsureAtlas(ctx,base))return;
         uint32_t first=0,extended=0,extension=0;int accent=-1;
-        // The existing signed16-bit map already has both Latin1 positions.
-        // Only absent records are supplied; never overwrite another alphabet.
-        if(portuguese&&Read(base,uint64_t(font)+0x124,first)&&first==161&&
+        // Reuse only unassigned signed16 map positions in known font records.
+        const unsigned alphabet=russian?kRussianLetters:2;
+        if((portuguese||russian)&&Read(base,uint64_t(font)+0x124,first)&&first==161&&
            Read(base,uint64_t(font)+0x128,extended)&&extended==63&&
-           Read(base,uint64_t(font)+0x12C,extension)&&Span(base,extension,126)&&
-           int16_t(U16(base+extension+(0xC3-161)*2))==-1&&
-           int16_t(U16(base+extension+(0xD5-161)*2))==-1&&EnsureAccentAtlas(ctx,base))
-            accent=MatchingAccentFont(base,data,count,texture);
+           Read(base,uint64_t(font)+0x12C,extension)&&Span(base,extension,126)) {
+            bool available=true;
+            for(unsigned i=0;i<alphabet;++i) {
+                const unsigned code=ExtraCode(russian,i);
+                if(code<first||code>=first+extended||int16_t(U16(base+extension+(code-first)*2))!=-1) {
+                    available=false;break;
+                }
+            }
+            if(available&&EnsureAccentAtlas(ctx,base))accent=MatchingAccentFont(base,data,count,texture);
+        }
         const unsigned prompt_count=prompts?unsigned(kCodes.size()):0;
-        const unsigned extra=prompt_count+(accent>=0?2:0);if(!extra)return;
+        const unsigned extra=prompt_count+(accent>=0?alphabet:0);if(!extra)return;
         Font added;added.address=font;added.list=list;added.first=count;added.texture=texture;
         added.extra=extra;added.prompts=prompts;
         if(prompts)for(unsigned i=0;i<kCodes.size();++i)std::memcpy(&added.original[i],base+font+0x24+kCodes[i]*2,2);
@@ -778,10 +813,10 @@ void DarkwatchPromptFont(X86Context& ctx,uint8_t* base) {
         added.data=U32(base+list);
         if(records!=uint64_t(added.data)+count*32||U32(base+list+4)!=count+extra)return;
         std::memset(base+records,0,extra*32);
-        if(accent>=0)for(unsigned j=0;j<2;++j) {
+        if(accent>=0)for(unsigned j=0;j<alphabet;++j) {
             std::memcpy(base+records+(prompt_count+j)*32,&g_accent_fonts[accent].glyphs[j],32);
             const int16_t index=int16_t(count+prompt_count+j);
-            std::memcpy(base+extension+((j?0xD5:0xC3)-161)*2,&index,2);
+            std::memcpy(base+extension+(ExtraCode(russian,j)-161)*2,&index,2);
         }
         count+=extra;std::memcpy(base+font+0x130,&count,4);*it=added;
     }

@@ -44,7 +44,7 @@ class LinuxDisplayTests(unittest.TestCase):
             for action in ("--status", "--verify", "--update", "--use-installation",
                            "--check-updates", "--download-update", "--set-language", "--set-diagnostics",
                            "--install-hd-textures", "--install-spanish", "--install-french",
-                           "--install-german", "--install-italian", "--install-portuguese"):
+                           "--install-german", "--install-italian", "--install-portuguese", "--install-russian"):
                 with self.subTest(action=action):
                     linux.require_display(action)
 

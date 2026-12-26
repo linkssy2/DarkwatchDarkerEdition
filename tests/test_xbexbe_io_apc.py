@@ -46,7 +46,7 @@ ObjectRef FromHandle(uint32_t handle) {
     CHECK(handle==7); return event;
 }
 int32_t SetEvent(Object&) { signalled++; return 0; }
-void SignalChanged() { notified++; }
+void NotifyApc(Thread& t) { CHECK(&t==active); notified++; }
 ''' + function(dispatch, "uint32_t CallGuest(X86Context& ctx, uint32_t fn, const uint32_t* args, size_t count)") + r'''
 ''' + function(thread, "void QueueApc(") + function(thread, "bool RunApcs(") + function(files, "void IoStatus(") + function(files, "void Complete(") + status_and_exports + r'''
 }

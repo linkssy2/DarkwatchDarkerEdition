@@ -6,6 +6,8 @@
 #include "character_selection.h"
 #include "character_runtime.h"
 #include "graphics_view.h"
+#include "language.h"
+#include "russian_encoding.h"
 #include "settings_skin.h"
 #include "menu_cursor.h"
 #include "app/app.h"
@@ -16,9 +18,24 @@
 bool DarkwatchOnlineHost();
 void DarkwatchOnlineInvites();
 
+// Native map titles are already localized. Decode the guest font slots for
+// ImGui, without feeding player names or session identifiers through them.
+static std::string LobbyMapTitle(const std::string& label) {
+    if(!darkwatch::language::Russian())return label;
+    std::string title;
+    for(unsigned char c:label){
+        const int index=darkwatch::russian::Index(c);
+        if(index<0){title+=char(c);continue;}
+        const unsigned code=index==32?0x401:0x410+index;
+        title+=char(0xC0|(code>>6));title+=char(0x80|(code&63));
+    }
+    return title;
+}
+
 bool DarkwatchOnlineMenuVisible() { return darkwatch::system_link::menu_visible.load(); }
 void DarkwatchOnlineMenuDraw() {
     using namespace darkwatch::system_link;
+    using darkwatch::language::Text;
     static unsigned selected=0,held=0;
     static bool released=false,live=false;
     static uint64_t guide_epoch=0;
@@ -69,7 +86,7 @@ void DarkwatchOnlineMenuDraw() {
         if(extent.x>width){height*=width/extent.x;extent=font->CalcTextSizeA(height,10000,0,label);}
         draw->AddText(font,height,{size.x/2-extent.x/2,y},IM_COL32(238,225,203,255),label);
     };
-    text(MenuMode()==Mode::Campaign?"ONLINE CO-OP":"ONLINE MULTIPLAYER",origin.y-28*scale,25*scale,650*scale);
+    text(Text(MenuMode()==Mode::Campaign?"ONLINE CO-OP":"ONLINE MULTIPLAYER"),origin.y-28*scale,25*scale,650*scale);
     unsigned row=0;
     auto button=[&](const std::string& label){
         const unsigned index=row++;
@@ -78,12 +95,15 @@ void DarkwatchOnlineMenuDraw() {
         const bool clicked=ImGui::InvisibleButton("row",extent);
         if(ImGui::IsItemHovered() && (io.MouseDelta.x!=0 || io.MouseDelta.y!=0))selected=index;
         darkwatch::skin::Row(draw,at,{at.x+extent.x,at.y+extent.y},selected==index);
-        text(label.c_str(),at.y+(options?7:10)*scale,(options?14:18)*scale,extent.x-20*scale);
+        text(Text(label.c_str()),at.y+(options?7:10)*scale,(options?14:18)*scale,extent.x-20*scale);
         ImGui::PopID();return clicked||((pressed&4)&&selected==index);
+    };
+    auto character_label=[]{
+        return std::string(Text("Character"))+": "+Text(darkwatch::settings::CharacterName(darkwatch::settings::configured_character(0)));
     };
     if(session.can_start){
         if(button(live?"XBOX LIVE":"SYSTEM LINK"))live=!live;
-        if(characters && button(std::string("CHARACTER: ")+darkwatch::settings::CharacterName(darkwatch::settings::configured_character(0)))){
+        if(characters && button(character_label())){
             auto choices=darkwatch::settings::characters();
             choices[0]=darkwatch::settings::Character((unsigned(choices[0])+1)%darkwatch::settings::kCharacterCount);
             darkwatch::settings::set_characters(choices);
@@ -98,19 +118,27 @@ void DarkwatchOnlineMenuDraw() {
         }
     }else{
         if(lobby){
-            text("LOBBY",origin.y+66*scale,20*scale,560*scale);
-            for(unsigned i=0;i<session.members.size();++i)
-                text(session.members[i].name.c_str(),origin.y+(options?96+i*20:103+i*27)*scale,16*scale,560*scale);
+            text(Text("LOBBY"),origin.y+66*scale,20*scale,560*scale);
+            for(unsigned i=0;i<session.members.size();++i){
+                const auto& member=session.members[i];
+                std::string name=member.name;
+                if(member.local){
+                    if(name.empty())name=Text(session.lobby_role==1?"LOBBY HOST":"GUEST");
+                    name+=" ";name+=Text("(YOU)");
+                }
+                text(name.c_str(),origin.y+(options?96+i*20:103+i*27)*scale,16*scale,560*scale);
+            }
             if(options){
                 const auto& config=settings.config;
                 std::string map=config.level;
-                for(const auto& entry:settings.maps)if(entry.key==config.level&&!entry.label.empty()){map=entry.label;break;}
-                text(map.empty()?"WAITING FOR MATCH SETTINGS":map.c_str(),origin.y+148*scale,16*scale,550*scale);
-                auto limit=[](uint32_t value){return value==~0u?std::string("UNLIMITED"):std::to_string(value);};
-                const std::string rules=config.mode?std::string(darkwatch::lobby::modes[config.mode])+" / "+limit(config.time)+" MIN / "+limit(config.score):
-                    std::string("DIFFICULTY: ")+darkwatch::lobby::difficulties[config.difficulty];
+                for(const auto& entry:settings.maps)if(entry.key==config.level&&!entry.label.empty()){map=LobbyMapTitle(entry.label);break;}
+                text(map.empty()?Text("WAITING FOR MATCH SETTINGS"):map.c_str(),origin.y+148*scale,16*scale,550*scale);
+                auto limit=[](uint32_t value){return value==~0u?std::string(Text("UNLIMITED")):std::to_string(value);};
+                const std::string rules=config.mode?std::string(Text(darkwatch::lobby::modes[config.mode]))+" / "+limit(config.time)+
+                    (config.time==~0u?std::string{}:std::string(" ")+Text("MIN"))+" / "+limit(config.score):
+                    std::string(Text("DIFFICULTY"))+": "+Text(darkwatch::lobby::difficulties[config.difficulty]);
                 text(rules.c_str(),origin.y+172*scale,14*scale,550*scale);
-                if(characters&&button(std::string("CHARACTER: ")+darkwatch::settings::CharacterName(darkwatch::settings::configured_character(0)))&&!settings.locked){
+                if(characters&&button(character_label())&&!settings.locked){
                     auto choices=darkwatch::settings::characters();choices[0]=darkwatch::settings::Character((unsigned(choices[0])+1)%darkwatch::settings::kCharacterCount);
                     darkwatch::settings::set_characters(choices);darkwatch::lobby::Invalidate();
                 }
@@ -121,8 +149,8 @@ void DarkwatchOnlineMenuDraw() {
         if(button(lobby?"LEAVE LOBBY":"CANCEL"))Cancel();
     }
     if(button("BACK")||(pressed&8)){Cancel();if(!session.busy)menu_visible=false;}
-    text(session.status.c_str(),origin.y+(options?384:338)*scale,13*scale,560*scale);
-    text(input::GetLastDevice().controller?"A: SELECT    B: BACK":"ENTER: SELECT    ESC: BACK",origin.y+(options?408:367)*scale,13*scale,550*scale);
+    text(Text(session.status.c_str()),origin.y+(options?384:338)*scale,13*scale,560*scale);
+    text(Text(input::GetLastDevice().controller?"A: SELECT    B: BACK":"ENTER: SELECT    ESC: BACK"),origin.y+(options?408:367)*scale,13*scale,550*scale);
     ImGui::End();ImGui::PopStyleVar();darkwatch::DrawMenuCursor();
 }
 #else

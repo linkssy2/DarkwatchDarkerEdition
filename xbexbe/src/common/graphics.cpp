@@ -513,6 +513,11 @@ std::string BindingLabel(uint32_t key) {
             auto label = ControlsKeyName(key);
             if (label == "[") return "L Bracket";
             if (label == "]") return "R Bracket";
+            if (label.starts_with("Key ") && label == "Key " + std::to_string(key)) {
+                char name[64];
+                std::snprintf(name, sizeof(name), language::Text("Key %u"), key);
+                return name;
+            }
             return label;
         }
     }
@@ -580,7 +585,7 @@ void FovSlider(const char* id, uint32_t& percent, int maximum) {
     };
     const int low = degrees(50), high = degrees(maximum);
     int angle = degrees(percent);
-    bool changed = ImGui::SliderInt(id, &angle, low, high, "%d deg", ImGuiSliderFlags_AlwaysClamp);
+    bool changed = ImGui::SliderInt(id, &angle, low, high, language::Text("%d deg"), ImGuiSliderFlags_AlwaysClamp);
     // Allow direct adjustment on focus as well as A to enter slider editing.
     if (ImGui::IsItemFocused() && !ImGui::IsAnyItemActive() && !ImGui::IsItemDeactivated()) {
         const int step = int(ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false)) -
@@ -803,7 +808,8 @@ bool CampaignCheatsAvailable() {
 
 void CheatsContent(float scale) {
     constexpr const char* labels[]{"GOD MODE", "INFINITE AMMO", "NO RELOAD", "UNLOCK ALL WEAPONS",
-        "UNLOCK ALL CHAPTERS", "INFINITE BLOOD POWERS", "GROUND POUND ANYTIME", "SUPER JUMP", "ONE-HIT KILLS"};
+        "UNLOCK ALL CHAPTERS", "UNLOCK CONCEPT ART", "INFINITE BLOOD POWERS", "GROUND POUND ANYTIME",
+        "SUPER JUMP", "ONE-HIT KILLS"};
     static_assert(std::size(labels) == cheats::Count);
     const float extra = ImGui::GetWindowHeight() - 600 * scale;
     ImGui::SetCursorPos({0, 132 * scale});
@@ -830,6 +836,7 @@ void CheatsContent(float scale) {
         }
         if (i == cheats::Weapons) layout.Help("Granted weapons can stay in your saved inventory.");
         if (i == cheats::Chapters) layout.Help("Return to Chapter Select to choose any chapter.");
+        if (i == cheats::ConceptArt) layout.Help("View all concept art in Extras for this session.");
     }
     // The drawn border extends below the combo's item bounds. Include the
     // complete row and its bottom gutter in the child scroll range.
@@ -902,7 +909,7 @@ void ControlsContent(float scale, bool just_opened) {
     if (!g_original_draft.controls_available) layout.Help("Original settings are unavailable on this page.");
     { MenuRow row("AIM DEADZONE", layout.Row(), scale);
       auto& percent = g_controls_draft.aim_deadzone[ControlsPort()];
-      ImGui::SliderInt("##aim deadzone", &percent, -1, 50, percent < 0 ? "DEFAULT" : "%d%%",
+      ImGui::SliderInt("##aim deadzone", &percent, -1, 50, percent < 0 ? language::Text("DEFAULT") : "%d%%",
                        ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput); }
     layout.Help("Aim stick only. Far left restores the original deadzone. Raise the percentage to reduce drift.");
     layout.Place();

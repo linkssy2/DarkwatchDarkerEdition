@@ -68,3 +68,7 @@ animations during setup; no original model or converted archive is bundled.
 `xbexbe/hd_ui/ActiveBrand_glow.png` is the approved enhanced glow artwork used by
 HD Artwork in the 0.7.4 and 0.7.5 runtime. The restored left tip and placement
 were accepted in gameplay; it is separate from the optional gameplay HD pack.
+
+## HD blood particles
+
+Blood64x640 HD particle strip: authored with the built-in image-generation tool on 2026-11-23, using the user-owned original particle sheet as a layout reference. Eight grayscale cells retain the game shader tint and frame order. Generated alpha retained. Source: xbexbe/hd_ui/blood-particles-hd.png; framing is declared in overrides.toml. Included with the built-in HD HUD/effects artwork.

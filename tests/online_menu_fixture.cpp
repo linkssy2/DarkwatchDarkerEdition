@@ -6,6 +6,14 @@
 static input::Pad controller;
 static bool content=true;
 static unsigned service_hosts=0,invite_pages=0;
+namespace darkwatch::language {
+static bool russian=false;
+bool Russian(){return russian;}
+const char* Text(const char* source){
+ assert(strcmp(source,"Player Name")!=0);
+ return source;
+}
+}
 bool DarkwatchOnlineHost(){++service_hosts;return true;}
 void DarkwatchOnlineInvites(){++invite_pages;}
 namespace darkwatch::native_setup {
@@ -27,6 +35,11 @@ bool set_characters(std::array<Character,2> value){choices=value;return true;}
 bool DarkwatchCharacterContentReady(){return content;}
 int main(){
  using namespace darkwatch::system_link;
+ std::string map{char(darkwatch::russian::codes[0]),'-',char(darkwatch::russian::codes[32])};
+ assert(LobbyMapTitle(map)==map);
+ darkwatch::language::russian=true;
+ assert(LobbyMapTitle(map)=="\xD0\x90-\xD0\x81");
+ darkwatch::language::russian=false;
  ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.Fonts->AddFontDefault();io.Fonts->Build();io.DeltaTime=1.f/60;
  auto frame=[&]{ImGui::NewFrame();DarkwatchOnlineMenuDraw();ImGui::Render();};
  auto press=[&](unsigned key){controller={};frame();controller.buttons=key&3;controller.analog[0]=(key&4)?255:0;controller.analog[1]=(key&8)?255:0;frame();controller={};frame();};
@@ -37,11 +50,11 @@ int main(){
   assert(darkwatch::native_setup::request==false&&!TakeRequest()&&!DarkwatchOnlineMenuVisible());
   darkwatch::native_setup::request.reset();darkwatch::native_setup::complete=false;Open(mode);frame();
   auto request=TakeRequest();assert(request&&request->role==1&&request->mode==mode);
-  Lobby(1,{{"HOST (YOU)"}},false);frame();assert(!StartMatch());
-  Lobby(1,{{"HOST (YOU)"},{"GUEST"}},true);Open(mode);frame();press(4);
+  Lobby(1,{{"",true}},false);frame();assert(!StartMatch());
+  Lobby(1,{{"Player Name",true},{"Player Name"}},true);Open(mode);frame();press(4);
   assert(!StartMatch());assert(TakeStartMatch());assert(!TakeStartMatch());
   assert(StartMatch());Cancel();assert(!TakeStartMatch());assert(TakeCancel());
-  Lobby(2,{{"HOST"},{"GUEST (YOU)"}},true);assert(!StartMatch());
+  Lobby(2,{{"HOST"},{"GUEST",true}},true);assert(!StartMatch());
   Status("Connecting",true,false);frame();
   // A held B used to dismiss the Guide must not cancel the pending session.
   trial_online_guide_epoch+=2;

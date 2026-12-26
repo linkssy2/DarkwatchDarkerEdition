@@ -15,6 +15,7 @@ const char* Code();
 std::filesystem::path MediaDirectory(const std::filesystem::path& executable_directory);
 bool Spanish();
 bool Portuguese();
+bool Russian();
 bool Translated();
 const char* Text(const char* english);
 const char* Guest(const char* english);

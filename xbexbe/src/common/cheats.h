@@ -6,7 +6,7 @@
 #include <cstring>
 
 namespace darkwatch::cheats {
-enum Option : unsigned { God, Ammo, Reload, Weapons, Chapters, Blood, Pound, Jump, Lethal, Count };
+enum Option : unsigned { God, Ammo, Reload, Weapons, Chapters, ConceptArt, Blood, Pound, Jump, Lethal, Count };
 inline std::atomic<unsigned> options{0};
 inline bool Enabled(Option flag) { return (options.load() & (1u << flag)) != 0; }
 
@@ -47,8 +47,11 @@ struct Party {
 // roster by itself can also mean System Link, online campaign or split-screen versus.
 inline Party Local(const uint8_t* base) {
     const auto game = Word(base, 0x4AC9A0);
-    if (!Span(base, game, 0xF0) || base[game + 0xC] || Word(base, game + 0xEC)) return {};
+    if (!Span(base, game, 0xF0) || base[game + 0xC]) return {};
+    // Native IsGunslingerGame (F8EED) checks for mode 1. Only solo is valid there.
+    const auto mode = Word(base, game + 0xEC);
     const auto count = Word(base, game + 0x44), records = Word(base, game + 0x54);
+    if (mode != 0 && !(mode == 1 && count == 1)) return {};
     const unsigned n = Word(base, game + 0x50) & 0xffff;
     if (!count || count > 2 || Word(base, game + 0x4C) != count ||
         n < count || n > 64 || !Span(base, records, n * 0x130)) return {};

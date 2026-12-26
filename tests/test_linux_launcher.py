@@ -431,6 +431,9 @@ def check(version, platform):
         popen.return_value = Process([dict(event="result", ready=True, language="es")])
         self.assertEqual(linux.run_action(self.root, self.tools, "--set-language", "es", lambda _: None), 0)
         self.assertEqual(popen.call_args.args[0][-2:], ["--set-language", "es"])
+        popen.return_value = Process([dict(event="result", ready=True, language="ru")])
+        self.assertEqual(linux.run_action(self.root, self.tools, "--set-language", "ru", lambda _: None), 0)
+        self.assertEqual(popen.call_args.args[0][-2:], ["--set-language", "ru"])
         popen.return_value = Process([dict(event="result", ready=True, language="pt-BR")])
         self.assertEqual(linux.run_action(self.root, self.tools, "--install-portuguese", None, lambda _: None), 0)
         self.assertEqual(popen.call_args.args[0][-1], "--install-portuguese")
@@ -446,6 +449,65 @@ def check(version, platform):
             self.assertEqual(popen.call_args.args[0][-2:], ["--set-language", language])
         with self.assertRaises(linux.LauncherError):
             linux.run_action(self.root, self.tools, "--set-language", "../evil")
+
+    def test_russian_native_download_verifies_cleans_up_and_retries_before_proton(self):
+        package = self.root / "windows"
+        for file in ("launcher/release_download.py", "launcher/release_check.py", "tools/intake.py"):
+            (package / "payload" / Path(file).name).write_bytes((ROOT / file).read_bytes())
+        data = b"translation fixture"
+        catalog = json.loads((ROOT / "launcher/russian-catalog.json").read_bytes())
+        catalog["download"].update(asset_size=len(data), asset_digest="sha256:" + hashlib.sha256(data).hexdigest())
+        name = "payload/russian-catalog.json"
+        raw = json.dumps(catalog).encode()
+        self.write(package / "package-manifest.json", json.dumps({"files": {name: hashlib.sha256(raw).hexdigest()}}))
+        popen, signals = self.action_patches(Process())
+        messages = []
+
+        def response(body):
+            stream = io.BytesIO(body)
+            stream.status, stream.headers = 200, {"Content-Length": str(len(body))}
+            stream.geturl = lambda: catalog["download"]["asset_url"]
+            return stream
+
+        def install(command, **kwargs):
+            archive, = (self.root / ".proton").glob(".russian-*/russian-text.zip")
+            self.assertEqual(archive.read_bytes(), data)
+            self.assertEqual(command[-3:], ["--install-russian", "--russian-archive", WINE_PATH(linux_spelling(archive))])
+            return Process([dict(event="result", message="Russian installed")])
+
+        def run(output=messages.append):
+            try:
+                return linux.run_action(self.root, self.tools, "--install-russian", output=output)
+            finally:
+                self.assertFalse(list((self.root / ".proton").glob(".russian-*")))
+                self.assertFalse(list((self.root / "GameData").glob(".cancel-*")))
+
+        with mock.patch.dict(sys.modules), mock.patch("urllib.request.build_opener") as opener:
+            for module in ("release_download", "release_check", "intake"):
+                sys.modules.pop(module, None)
+            (package / name).write_bytes(raw + b" ")
+            with self.assertRaisesRegex(linux.LauncherError, "catalog does not match"):
+                run()
+            opener.assert_not_called()
+            (package / name).write_bytes(raw)
+            request = opener.return_value.open
+            request.side_effect = [OSError("offline"), response(data.swapcase()), response(data), response(data)]
+            for failure in ("offline", "SHA256"):
+                with self.assertRaisesRegex(linux.LauncherError, failure):
+                    run()
+            signals.reset_mock()
+            def cancel(message):
+                if message.startswith("65%"):
+                    signals.call_args_list[0].args[1](signal.SIGINT, None)
+            self.assertEqual(run(cancel), 130)
+            popen.assert_not_called()
+            messages.clear()
+            popen.side_effect = install
+            self.assertEqual(run(), 0)
+            self.assertEqual(request.call_args.args[0].full_url, catalog["download"]["asset_url"])
+            self.assertTrue(any("Downloading the Russian translation" in line for line in messages))
+            self.assertEqual(messages[-1], "Russian installed")
+            popen.assert_called_once()
 
     def test_explicit_proton_folder_and_runtime3_dependency(self):
         selected = self.steam / "compatibilitytools.d/Chosen Proton/proton"
@@ -1000,6 +1062,19 @@ def check(version, platform):
             backend.main.assert_called_once_with([action])
             backend.game_running.assert_not_called()
 
+    def test_steam_offline_russian_download_points_to_native_command(self):
+        backend = SimpleNamespace(emit=mock.Mock())
+        def offline(arguments):
+            self.assertEqual(arguments, ["--install-russian"])
+            backend.emit("error", "Could not download the Russian translation. Check your connection and try again.")
+            return 1
+        backend.main = offline
+        with mock.patch.object(adapter.importlib, "import_module", return_value=backend), \
+             mock.patch.object(adapter, "notify") as notify:
+            self.assertEqual(adapter.run_interactive(self.root, ["--install-russian"]), 1)
+        self.assertIn("GitHub", notify.call_args_list[0].args[0])
+        self.assertIn("./Darkwatch.sh --install-russian", notify.call_args.args[0])
+
     def test_cli_calls_only_requested_action_and_returns_failure(self):
         with mock.patch.object(linux.sys, "platform", "linux"), \
              mock.patch.object(linux, "steam_tools", return_value=self.tools), \
@@ -1046,7 +1121,8 @@ def check(version, platform):
         self.assertEqual([line.split()[0] for line in files.splitlines() if line[:1].isdigit()],
                          ["1", "2", "3", "4"])
         self.assertEqual([line.split()[0] for line in content.splitlines() if line[:1].isdigit()],
-                         ["6", "7", "8", "10"])
+                         ["6", "7", "8", "10", "11"])
+        self.assertIn("11 Download and install Russian translation", content)
         self.assertEqual([line.split()[0] for line in support.splitlines() if line[:1].isdigit()],
                          ["5", "9", "0"])
 
@@ -1074,7 +1150,8 @@ def check(version, platform):
                                   (["7", "fr", "/tmp/French.iso"], ("--install-french", Path("/tmp/French.iso"))),
                                   (["7", "de", "/tmp/German.iso"], ("--install-german", Path("/tmp/German.iso"))),
                                   (["7", "it", "/tmp/Italian.iso"], ("--install-italian", Path("/tmp/Italian.iso"))),
-                                  (["10"], ("--install-portuguese", None))):
+                                  (["10"], ("--install-portuguese", None)),
+                                  (["11"], ("--install-russian", None))):
             with self.subTest(answers=answers), mock.patch.object(linux.sys, "platform", "linux"), \
                  mock.patch.object(linux.sys.stdin, "isatty", return_value=True), \
                  mock.patch.object(linux, "steam_tools", return_value=self.tools), \

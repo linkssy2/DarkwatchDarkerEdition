@@ -5,6 +5,7 @@
 #include "prompt_owner.h"
 #include "graphics_presentation.h"
 #include "graphics_view.h"
+#include "shader_preparation.h"
 #include "shadow_depth.h"
 #include "hd_ui.h"
 
@@ -150,6 +151,13 @@ X86_FUNC(sub_001EC5F4) {
              (table == 0x43FB40 && UiRead(base, table + 0x30) == 0x21B0D1));
         // LoadingRect multiplies loading text; both must keep the same native target.
         overlay = table != 0x42A4C0;
+        // LoadingRect is also used during startup. Only the native level loader
+        // in state 4 should schedule work for the upcoming Present.
+        if (valid && !overlay && UiSpan(base, 0x4ACFBC, 4)) {
+            const auto loader = UiRead(base, 0x4ACFBC);
+            if (UiSpan(base, loader, 12) && UiRead(base, loader + 8) == 4)
+                darkwatch::LoadingFrame();
+        }
         // The HUD keeps its independently edge-anchored groups. Native menus
         // and subtitles keep their authored proportions in a centered safe area.
         safe_area = table != 0x427740;

@@ -51,7 +51,13 @@ class WorkerFileTests(unittest.TestCase):
             folder = Path(pool.folder)
             jobs = [pool.submit(echo, original) for _ in range(8)]
             for job in jobs:
-                self.assertEqual(workers.result(job), [original] * 4)
+                # Avoid computing a multi-megabyte text diff on a binary failure.
+                result = workers.result(job)
+                self.assertIs(type(result), list)
+                self.assertEqual(len(result), 4)
+                for index, value in enumerate(result):
+                    self.assertIs(type(value), bytes)
+                    self.assertTrue(value == original, f'payload {index} changed during reconstruction')
             self.assertEqual(len(list(folder.iterdir())), 2)  # Shared initializer metadata/raw pair.
         self.assertFalse(folder.exists())
 
@@ -169,7 +175,8 @@ class WorkerFileTests(unittest.TestCase):
 
     def test_missing_or_invalid_serialized_result_cleans_pool(self):
         for missing in (False, True):
-            with self.assertRaises((FileNotFoundError, workers.pickle.UnpicklingError)):
+            expected = FileNotFoundError if missing else workers.ReconstructionError
+            with self.assertRaises(expected) as rejected:
                 with workers.pool(1) as pool:
                     folder = Path(pool.folder)
                     reference = pool.submit(echo, b'original').result(timeout=15)
@@ -183,6 +190,8 @@ class WorkerFileTests(unittest.TestCase):
                     future = Future()
                     future.set_result(reference)
                     workers.result(future)
+            if not missing:
+                self.assertIsInstance(rejected.exception.__cause__, workers.pickle.UnpicklingError)
             self.assertFalse(folder.exists())
 
     def test_initializer_failure_cleans_pool(self):

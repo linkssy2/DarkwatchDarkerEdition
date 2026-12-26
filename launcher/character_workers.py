@@ -91,6 +91,13 @@ def _read(reference, *, keep=False):
         decoder = _RawUnpickler(metadata, raw)
         try:
             value = decoder.load()
+        except TypeError as exc:
+            # A dictionary cannot be a key in a submitted reload job. Reject
+            # this reconstruction so the parent can bake its retained input.
+            # Leave function errors and payload verification failures intact.
+            if exc.args != ("unhashable type: 'dict'",):
+                raise
+            raise ReconstructionError('Preparation worker reconstruction failed') from exc
         except (AttributeError, pickle.UnpicklingError, EOFError) as exc:
             raise ReconstructionError('Preparation worker reconstruction failed') from exc
         decoder.verify()

@@ -50,11 +50,12 @@ int main(){
  X86Context c{};c.esp=0x90000;c.ebp=0x91000;c.ebx=0x46000;c.esi=health;c.edi=hit;
  CHECK(options.load()==0&&!DarkwatchPreventDamage(c,memory));
  options=(1u<<Count)-1;
- for(unsigned count:{1u,2u})for(unsigned variant=0;variant<6;variant++){
+ for(unsigned count:{1u,2u})for(unsigned mode:{0u,1u,2u,3u,~0u})for(unsigned variant=0;variant<6;variant++){
   put(game+0x44,count);put(game+0x4C,variant==3?count-1:count);put(game+0x50,count);
-  put(game+12,variant==1);put(game+0xEC,variant==2?3:0);
+  put(game+12,variant==1);put(game+0xEC,mode);
+  put(records+0x10C,variant==2?~0u:0);
   put(records+0x128,variant!=4);put(records+0x114,variant==5?~0u:0);
-  bool ok=!variant;CHECK(bool(Local(memory).count)==ok);
+  bool ok=!variant&&(mode==0||(mode==1&&count==1));CHECK(Local(memory).count==(ok?count:0u));
   c.esi=health;CHECK(DarkwatchPreventDamage(c,memory)==ok);
   c.esi=other;CHECK(DarkwatchPreventDamage(c,memory)==(ok&&count==2));
   c.esi=0x49000;put(c.esi+0x58,actor);CHECK(DarkwatchKeepRound(c,memory)==ok);
@@ -71,10 +72,18 @@ int main(){
   CHECK(Number(memory,health+0x100)==(ok?100:20));CHECK(grants==count);
   CHECK(Number(memory,other+0x100)==(ok&&count==2?60:10));
  }
- c.esi=0x48000;c.edi=0;put(c.esi,0x429B80);
- for(unsigned mode:{0u,1u,3u}){
-  put(game+12,mode==1);put(game+0xEC,mode==3?3:0);put(c.esi+0x70,0);
-  DarkwatchCheatChapters(c,memory);CHECK(Word(memory,c.esi+0x70)==(mode==0));
+ c.esi=0x48000;put(c.esi,0x429B80);
+ for(unsigned mode:{0u,1u,2u,3u,~0u})for(bool online:{false,true})for(bool enabled:{false,true}){
+  options=1u<<(enabled?Chapters:ConceptArt);
+  put(game+12,online);put(game+0xEC,mode);
+  bool ok=enabled&&!online&&mode<=1;
+  c.eax=0x12340000;DarkwatchCheatGunslingerEntry(c,memory);CHECK(c.eax==0x12340000u+ok);
+  for(unsigned selector:{0u,1u,3u,8u}){
+   c.edi=c.eax=selector;put(c.esi+0x70,selector);
+   DarkwatchCheatChapters(c,memory);
+   CHECK(DarkwatchCheatGunslingerChapters(c,memory)==(ok&&selector==8));
+   CHECK(Word(memory,c.esi+0x70)==(ok&&selector==0?1:selector));
+  }
  }
 }
 """

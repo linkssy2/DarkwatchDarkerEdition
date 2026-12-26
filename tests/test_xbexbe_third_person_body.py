@@ -8,10 +8,13 @@ import subprocess
 import tempfile
 import unittest
 
-from capstone import Cs, CS_ARCH_X86, CS_MODE_32
-from test_gpu_software_notifications import XBE_SHA256, xbe_bytes
+try:
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_32
+except ImportError:
+    raise unittest.SkipTest("Install capstone for original camera checks")
+from local_disc import XBE_SHA256, xbe_bytes
 from test_xbexbe_io_apc import function
-from test_xbexbe_graphics_camera import ROOT, SDK
+from local_disc import ROOT, SDK
 
 WITNESSES = (
     (11, 0x6AF7B, 0x6AFC0, "ce80343e921ca43448202a32910cf96ca4341db3b53aeeb89a71f787ecfab04a"),
@@ -31,6 +34,7 @@ def bodies():
             for part, start, _, _ in WITNESSES]
 
 
+@unittest.skipUnless((ROOT / "game_files/default.xbe").is_file(), "Local disc extraction required")
 class ThirdPersonBodyTests(unittest.TestCase):
     def test_original_aim_contract(self):
         image = (ROOT / "game_files/default.xbe").read_bytes()
@@ -51,9 +55,9 @@ class ThirdPersonBodyTests(unittest.TestCase):
             self.assertEqual(xbe_bytes(image, address, len(name)+1), name+b"\0")
         # State animation aiming precedes current origin/direction writes, hence
         # the helper belongs after camera update, not inside the first 6AF7B call.
-        self.assertEqual(xbe_bytes(image, 0x9D169, 5), bytes.fromhex("e89e4b1700"))
-        self.assertEqual(xbe_bytes(image, 0x21606A, 3), bytes.fromhex("ff5004"))
-        self.assertEqual(xbe_bytes(image, 0x69973, 12), bytes.fromhex("8b46608b4e0c898888000000"))
+        self.assertEqual(hashlib.sha256(xbe_bytes(image, 0x9D169, 5)).hexdigest(), "688cc5523301c54a46fce6c553646c97e5b65d017b10f4c3210fd40113580017")
+        self.assertEqual(hashlib.sha256(xbe_bytes(image, 0x21606A, 3)).hexdigest(), "6c859319848ff999b0fdd114fa0556e9f88f5e5868b7f4ae40af7ff42b1885db")
+        self.assertEqual(hashlib.sha256(xbe_bytes(image, 0x69973, 12)).hexdigest(), "297ad7ac3c28e411553e5006603e4c70c859b1973ab5982e8056177937317f5d")
 
     def test_native_pose_weights_follow_current_target_without_clock_advance(self):
         compiler = shutil.which("clang++")

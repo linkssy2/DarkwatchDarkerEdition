@@ -12,7 +12,7 @@
 namespace darkwatch::system_link {
 enum class Mode { Campaign, Versus };
 struct Request { int role; Mode mode; bool service=false; std::optional<lobby::Config> config; };
-struct Member { std::string name; };
+struct Member { std::string name; bool local=false; };
 struct View {
     std::string status = "Choose Host or Join.";
     bool busy = false;

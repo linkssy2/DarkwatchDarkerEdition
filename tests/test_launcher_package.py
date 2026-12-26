@@ -320,6 +320,45 @@ class LauncherPackageTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'Unsupported Portuguese translation entry'):
                         package.check_portuguese_text(plan,{})
 
+    def test_russian_translation_admission_requires_text_only_and_matching_reader(self):
+        with patch.object(package, 'hd_sources', return_value={}):
+            plan = package.sources()
+        self.assertNotIn('payload/russian-text.zip', plan)
+        self.assertEqual(plan['payload/russian-catalog.json'], ROOT/'launcher/russian-catalog.json')
+        sources = ('xbexbe/src/common/language.cpp', 'xbexbe/src/common/language_russian.h')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            data = b'DWES0003 Russian fixture'
+            archive = root/'russian-text.zip'
+            plan['payload/russian-catalog.json'] = root/'catalog.json'
+            with zipfile.ZipFile(archive, 'w') as z:
+                z.writestr('language_text.bin', data)
+            row = dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            catalog = dict(schema_version=1, language='ru', files={'language_text.bin':row})
+            from prepare_ru_catalog import PACK_URL
+            catalog['download'] = dict(asset_url=PACK_URL, asset_size=archive.stat().st_size,
+                                       asset_digest='sha256:' + package.sha(archive))
+            (root/'catalog.json').write_text(json.dumps(catalog))
+            for file in sources:
+                (root/file).parent.mkdir(parents=True, exist_ok=True)
+                (root/file).write_text(file)
+            build = {'host_sources':{'files':[{'path':s,'sha256':package.sha(root/s)} for s in sources]}}
+            with patch.object(package, 'REPO', root), patch.object(package, 'HERE', root):
+                package.check_translation(plan,build,'ru','Russian')
+                with self.assertRaisesRegex(ValueError, 'standalone'):
+                    package.check_translation({**plan, 'payload/russian-text.zip':archive},build,'ru','Russian')
+                with self.assertRaisesRegex(ValueError, 'standalone'):
+                    (root/'catalog.json').write_text(json.dumps({**catalog, 'download':{}}))
+                    package.check_translation(plan,build,'ru','Russian')
+                (root/'catalog.json').write_text(json.dumps(catalog))
+                (root/sources[-1]).write_text('changed')
+                with self.assertRaisesRegex(ValueError, 'Russian text reader'):
+                    package.check_translation(plan,build,'ru','Russian')
+                catalog['files']['assets/audioDlg.pck'] = row
+                (root/'catalog.json').write_text(json.dumps(catalog))
+                with self.assertRaisesRegex(ValueError, 'text-only Russian'):
+                    package.check_translation(plan,build,'ru','Russian')
+
     def test_shipped_portuguese_catalog_and_text_archive_pass_admission(self):
         with patch.object(package,'hd_sources',return_value={}):
             plan = package.sources()

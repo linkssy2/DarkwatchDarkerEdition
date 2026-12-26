@@ -71,6 +71,16 @@ int main(){
     textures.sv[0].ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
     textures.sv[0].Texture2D.MipLevels=8;
     auto original=s.tss;auto initial=textures;
+    for(float bias:{-1024.f,-16.f,-1.25f,0.f,1.f,15.99f,16.f,1024.f}){
+        std::memcpy(&t[kTssMipLodBias],&bias,4);
+        for(unsigned forced:{0u,16u}){
+            auto checked=StageSampler(s,0,textures,false,forced);
+            float expected=bias<D3D12_MIP_LOD_BIAS_MIN?D3D12_MIP_LOD_BIAS_MIN:
+                           (bias>D3D12_MIP_LOD_BIAS_MAX?D3D12_MIP_LOD_BIAS_MAX:bias);
+            CHECK(checked.MipLODBias==expected);
+        }
+    }
+    t=original[0];
     auto base=StageSampler(s,0,textures,false,0);
     CHECK(base.Filter==D3D12_FILTER_MIN_MAG_MIP_LINEAR&&base.MaxAnisotropy==0);
     unsigned cases=0;

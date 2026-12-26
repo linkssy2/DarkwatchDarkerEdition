@@ -180,6 +180,9 @@ def run_interactive(root, arguments):
                 result += "\n\nChoose Update Installation (--update) to prepare this build. Your Xbox ISO does not need to be imported again."
         elif event == "error":
             failure = str(message)
+            if "--install-russian" in arguments and failure.startswith("Could not download the Russian translation."):
+                failure += ("\n\nIf Proton is offline, close this shortcut and run ./Darkwatch.sh --install-russian "
+                            "in a Linux terminal from the extracted folder.")
         try:
             original_emit(event, message, **fields)
         except (OSError, ValueError):
@@ -212,19 +215,21 @@ def run_interactive(root, arguments):
                     index = arguments.index("--language")
                     arguments = arguments[:index] + ["--set-language", "pt-BR"] + arguments[index + 1:]
                 elif portuguese != 7:
-                    raise RuntimeError("Could not open the language selector. Use --set-language en, es, fr, de, it or pt-BR.")
-            for code, label in (("fr", "Français"), ("de", "Deutsch"), ("it", "Italiano")):
+                    raise RuntimeError("Could not open the language selector. Use --set-language en, es, fr, de, it, pt-BR or ru.")
+            for code, label in (("fr", "Français"), ("de", "Deutsch"), ("it", "Italiano"), ("ru", "Русский")):
                 if "--language" not in arguments:
                     break
+                instructions = ("Download and install Russian text first with --install-russian. Voices stay in English." if code == "ru" else
+                                "Install this language from your European PS2 ISO first.")
                 choice = notify(f"Game language: {label}\n\nYes: {label}\nNo: Next language\nCancel: Keep current language\n\n"
-                                "Install this language from your European PS2 ISO first. Close Darkwatch before changing languages.", buttons=0x203)
+                                f"{instructions} Close Darkwatch before changing languages.", buttons=0x203)
                 if choice == 2:
                     return 0
                 if choice == 6:
                     index = arguments.index("--language")
                     arguments = arguments[:index] + ["--set-language", code] + arguments[index + 1:]
                 elif choice != 7:
-                    raise RuntimeError("Could not open the language selector. Use --set-language with en, es, fr, de, it or pt-BR.")
+                    raise RuntimeError("Could not open the language selector. Use --set-language with en, es, fr, de, it, pt-BR or ru.")
             if "--language" in arguments:
                 choice = notify("Game language / Idioma del juego\n\n"
                                 "Yes / Sí: Español\nNo: English\nCancel / Cancelar: Keep current language / No cambiar\n\n"
@@ -236,6 +241,9 @@ def run_interactive(root, arguments):
                     raise RuntimeError("Could not open the language selector. Use --set-language en or --set-language es.")
                 index = arguments.index("--language")
                 arguments = arguments[:index] + ["--set-language", "es" if choice == 6 else "en"] + arguments[index + 1:]
+            if "--install-russian" in arguments:
+                notify("Press OK to download and install Russian text and subtitles from GitHub. "
+                       "Voices stay in English. Choose Русский after installation.")
             if any(arg.partition("=")[0] in ("--import-game-files", "--import-iso", "--use-iso", "--install-hd-textures", "--install-spanish", "--install-french", "--install-german", "--install-italian", "--update")
                    for arg in arguments):
                 source_notice = ("Use ISO directly keeps your ISO required: leave it in place for every launch. "

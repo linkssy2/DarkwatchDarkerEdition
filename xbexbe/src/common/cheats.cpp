@@ -112,13 +112,34 @@ void DarkwatchSuperJump(X86Context& ctx, uint8_t* base) {
     if (height > 0 && height < 100) Store(base, ctx.ebp - 8, height * 2.f);
 }
 
+static bool UnlockChapters(const uint8_t* base) {
+    if (!Enabled(Chapters)) return false;
+    const auto game = Word(base, 0x4AC9A0);
+    return Span(base, game, 0xF0) && !base[game + 12] && Word(base, game + 0xEC) <= 1;
+}
+
 void DarkwatchCheatChapters(X86Context& ctx, uint8_t* base) {
     // Chapter selection runs after leaving gameplay. Only change the local
     // profile-list mode (0), never the online selector or saved profile.
-    if (!Enabled(Chapters) || ctx.edi || !Span(base, ctx.esi, 0x74) || Word(base,ctx.esi) != 0x429B80) return;
-    const auto game = Word(base, 0x4AC9A0);
-    if (Span(base, game, 0xF0) && !base[game + 12] && !Word(base, game + 0xEC)) {
-        const uint32_t mode = 1;
-        std::memcpy(base + ctx.esi + 0x70, &mode, sizeof(mode));
-    }
+    if (ctx.edi || !UnlockChapters(base) || !Span(base, ctx.esi, 0x74) || Word(base,ctx.esi) != 0x429B80) return;
+    const uint32_t mode = 1;
+    std::memcpy(base + ctx.esi + 0x70, &mode, sizeof(mode));
+}
+
+void DarkwatchCheatGunslingerEntry(X86Context& ctx, uint8_t* base) {
+    // E9579 checks for a playable Gunslinger chapter before enabling Extras' first row.
+    if (UnlockChapters(base)) ctx.eax = (ctx.eax & ~0xffu) | 1u;
+}
+
+bool DarkwatchCheatGunslingerChapters(X86Context& ctx, uint8_t* base) {
+    // Use the game's mode-filtered catalogue. Keep selector 8 for scoring and difficulty.
+    return ctx.eax == 8 && UnlockChapters(base) && Span(base, ctx.esi, 0x74) &&
+        Word(base, ctx.esi) == 0x429B80 && Word(base, ctx.esi + 0x70) == 8;
+}
+
+void DarkwatchCheatConceptArt(X86Context& ctx, uint8_t* base) {
+    // Change only the temporary gallery rows used by Extras for its count and list.
+    if (!Enabled(ConceptArt) || ctx.edi >= 17 || !ctx.ebp) return;
+    const auto caller = Word(base, uint64_t(ctx.ebp) + 4);
+    if (caller == 0xE9379 || caller == 0xE9430) ctx.eax = (ctx.eax & ~0xffu) | 1u;
 }

@@ -76,7 +76,7 @@ def managed_root():
 CAMPAIGN_BUILDS = {'b96f88fd964f149c11915794a595f9597ab29a8209166d54d4f05a5cc2bf3c04': {'packfile.pck': (199254290, '7f520632e0f2ceac93b3d0cccdf91af8011907d399ae85dec01e2c3c6fe68a83'), 'LvlSingl.pck': (3012989507, '0afa41525e9983e6df7580b27caba1824f4a0c8a23a5030abc0422fa14e58f94'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'd5880fb87e6f12dab0faeb5f5a1b2b9f8fa53df304624ed7a17885df3688ad37': {'packfile.pck': (200704954, '656c752a29c0dfa52bfb557f911a40233ef53c13bdaa67b56c6b38ffbf3b38df'), 'LvlSingl.pck': (3045288515, '6553332771df115b726b9e2b7d3dba2f7a24ae59134f3cfdb41ca0f886eb1692'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'dcddfb265d8578e3dedb9651db05dd2681c192ec3cd8cbb40f666a24869749c4': {'packfile.pck': (200704954, 'a414e23dae485790f1aba7e36e63746c0f7cb6eb66a69ca0861db705d8146719'), 'LvlSingl.pck': (3045288515, 'a2724db84e595461b5ed4c2e35613fb925f2cdf6233692c9e1859e6f96cf6f9f'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'e918d35dc34a1e6718af978828dff8ea32efe5dcf7f2f556c073f33c8b5e26cf': {'packfile.pck': (200704954, '5204b0dce560336ba80cb65d6dfc4e73a0504f73d5742dc2c6e837c03f215fac'), 'LvlSingl.pck': (3045288515, '797f73cab89874e431ea94996b158b19afa77eb940e03c3266ab9079e2b07bfb'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, '5eefd4a5a7406b2d30b5ff0ddec8d31e8eaf2151d966a5e2b06c0481883cadbe': {'packfile.pck': (200704954, '02774c265a1f838adf99db7ee946b59695ac6d6638e86c4b3b6db3179e848907'), 'LvlSingl.pck': (3045288515, '7d81366ee928f4db9e328a47ce42b9057378656a71059f586e15d85591ea7631'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, '4a2be3fee76f967a76f98c5c3ce8bba48ba133f4130f0a230d4d2e7304180646': {'packfile.pck': (200442226, '3736a8837f9d36e83216aae940118a7944d19e81b9a30794f7799779fe6b9206'), 'LvlSingl.pck': (3031343683, '19bf1ec7de1dd65eaee13c98fef01aebb6c48fe496c7ec1214309fa3c6514ed6'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'ed8ca59ef3abb0c3cb5ecece02d15379d9ce9f594bf0692acb90a34a21d287cc': {'packfile.pck': (200442226, '02bef06ae69fb66e6358d16fef1eeb494060ad1da7f23b2e951c8c2392092067'), 'LvlSingl.pck': (3031343683, '6d93ed66a681d77987736a69cc53ac2df2dc9372104022243a492eb57a04d0e4'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}}
 
 DISC_SOURCE = "disc-source.toml"
-PACKAGE_VERSION = "0.8.9"
+PACKAGE_VERSION = "0.9.0"
 RELEASE_PROFILE = {"name": "release-candidate", "diagnostics": False, "strict_assets": True}
 PRIVATE_PROFILE = {"name": "private-online-test", "diagnostics": True, "strict_assets": True}
 # Maximum time without a completed shader, not a limit on the whole preparation.
@@ -140,6 +140,10 @@ class SetupError(ValueError):
 
 class Cancelled(SetupError):
     pass
+
+
+class _ShaderStartupExit(SetupError):
+    """The worker exited without reporting an error or completing a shader."""
 
 
 def emit(event, message, **fields):
@@ -367,7 +371,7 @@ class Setup:
         self.hd_verified = False
         self.ps2_language_catalog = None
         self.disc_language_catalogs = {}
-        self.portuguese_catalog = None
+        self.text_catalogs = {}
         for language, label in language_pack.DISC_LANGUAGES.items():
             ps2_catalog = f"payload/ps2-{label.lower()}-catalog.json"
             if ps2_catalog in self.files:
@@ -379,14 +383,16 @@ class Setup:
                     raise SetupError(f"Invalid {label} catalog language.")
                 self.disc_language_catalogs[language] = catalog
         self.ps2_language_catalog = self.disc_language_catalogs.get("es")
-        portuguese_catalog = "payload/portuguese-catalog.json"
-        if portuguese_catalog in self.files:
-            path = safe_path(self.package, portuguese_catalog)
-            if self.digest(path) != self.files[portuguese_catalog]:
-                raise SetupError("Portuguese catalog is damaged. Extract a fresh launcher package.")
-            self.portuguese_catalog = language_pack.Catalog(path.read_bytes())
-            if self.portuguese_catalog.language != "pt-BR":
-                raise SetupError("Invalid Portuguese catalog language.")
+        for code, label in language_pack.TEXT_LANGUAGES.items():
+            name = f"payload/{label.lower()}-catalog.json"
+            if name in self.files:
+                path = safe_path(self.package, name)
+                if self.digest(path) != self.files[name]:
+                    raise SetupError(f"{label} catalog is damaged. Extract a fresh launcher package.")
+                catalog = language_pack.Catalog(path.read_bytes())
+                if catalog.language != code or set(catalog.files) != {"language_text.bin"}:
+                    raise SetupError(f"Invalid {label} text catalog.")
+                self.text_catalogs[code] = catalog
 
     def check_cancel(self):
         if self.cancel_file and self.cancel_file.exists():
@@ -442,7 +448,7 @@ class Setup:
         try:
             relative = [name for name, _, _ in self.installed_files(current)] + [character_preview.NAME]
             catalogs = [self.disc_catalog(code) for code in language_pack.DISC_LANGUAGES]
-            catalogs.append(getattr(self, "portuguese_catalog", None))
+            catalogs.extend(getattr(self, "text_catalogs", {}).values())
             relative.extend(catalog.directory + "/" + name for catalog in catalogs if catalog for name in catalog.files)
             allowed = {str(safe_path(current, name).absolute()) for name in relative}
             files = {key: value for key, value in self.verified_files.items()
@@ -740,16 +746,15 @@ class Setup:
                 raise
             except (OSError, ValueError):
                 installed[label.lower() + "_installed"] = False
-        available = installed["spanish_installed"]
-        try:
-            catalog = getattr(self, "portuguese_catalog", None)
-            portuguese = bool(catalog and catalog.validate(current, self.check_cancel, full=False))
-        except Cancelled:
-            raise
-        except (OSError, ValueError):
-            portuguese = False
+        for code, label in language_pack.TEXT_LANGUAGES.items():
+            try:
+                installed[label.lower() + "_installed"] = self.text_valid(current, code, cached=True)
+            except Cancelled:
+                raise
+            except (OSError, ValueError):
+                installed[label.lower() + "_installed"] = False
         return dict(language=language_pack.selected(current), **installed,
-                    spanish_audio_installed=available, portuguese_installed=portuguese)
+                    spanish_audio_installed=installed["spanish_installed"])
 
     def prepare_previews(self, current, cached=False):
         """Upgrade the local menu cache without requiring another ISO import."""
@@ -797,30 +802,78 @@ class Setup:
         catalog = self.disc_catalog(language)
         return self.language_valid(current, catalog, cached)
 
+    def text_valid(self, current, code, cached=False):
+        return self.language_valid(current, getattr(self, "text_catalogs", {}).get(code), cached)
+
     def portuguese_valid(self, current, cached=False):
-        catalog = getattr(self, "portuguese_catalog", None)
-        return self.language_valid(current, catalog, cached)
+        return self.text_valid(current, "pt-BR", cached)
 
     def install_portuguese(self):
+        return self.install_translation("pt-BR")
+
+    def install_russian(self, archive=None):
+        return self.install_translation("ru", archive)
+
+    @contextmanager
+    def translation_archive(self, code, staged):
+        if code == "pt-BR":
+            yield safe_path(self.package, "payload/portuguese-text.zip")
+            return
+
+        import http.client
+        import release_download
+
+        info = read_json(safe_path(self.package, "payload/russian-catalog.json")).get("download")
+        if not isinstance(info, dict) or not info.get("asset_url"):
+            raise SetupError("This launcher cannot download the Russian translation. Update the launcher.")
+        invalid = "The Russian translation download failed verification. Try again."
+        with ExitStack() as stack:
+            if staged is None:
+                folder = stack.enter_context(tempfile.TemporaryDirectory(prefix=".russian-download-", dir=self.root))
+                archive = Path(folder) / "russian-text.zip"
+                message = "Downloading the Russian translation..."
+                self.notify("progress", message, percent=5)
+                try:
+                    release_download.download(info, archive, lambda event, _, **kw: self.notify(event, message, **kw),
+                                              self.check_cancel)
+                except Cancelled:
+                    raise
+                except (OSError, http.client.HTTPException) as error:
+                    raise SetupError("Could not download the Russian translation. Check your connection and try again.") from error
+                except ValueError as error:
+                    raise SetupError(invalid) from error
+            else:
+                # Native Linux downloads outside Wine. Recheck the handoff against the packaged catalog.
+                path = Path(staged).absolute()
+                archive = gameplay_hd.checked(path.parent, path.name)
+            self.check_cancel()
+            if (not archive.is_file() or archive.stat().st_size != info.get("asset_size") or
+                    "sha256:" + self.digest(archive) != info.get("asset_digest")):
+                raise SetupError(invalid)
+            yield archive
+
+    def install_translation(self, code, russian_archive=None):
         require_closed()
+        label = language_pack.TEXT_LANGUAGES[code]
         current = self.active()
         if not current or not self.status()["ready"]:
-            raise SetupError("Import or repair your Darkwatch ISO before installing Portuguese.")
+            raise SetupError(f"Import or repair your game before installing {label}.")
         self.load_verification(current)
         self.verify_package()
-        archive = "payload/portuguese-text.zip"
-        catalog = getattr(self, "portuguese_catalog", None)
-        if not catalog or archive not in self.files:
-            raise SetupError("This launcher does not include the Portuguese translation. Update the launcher.")
+        catalog = self.text_catalogs.get(code)
+        if not catalog or (code == "pt-BR" and "payload/portuguese-text.zip" not in self.files):
+            raise SetupError(f"This launcher does not include the {label} translation. Update the launcher.")
         needed = 2 * sum(row["size"] for row in catalog.files.values()) + 16 * 1024 * 1024
         if shutil.disk_usage(self.root).free < needed:
-            raise SetupError("Not enough free space to install the Portuguese translation.")
-        catalog.install(safe_path(self.package, archive), current, self.check_cancel, self.notify, require_closed)
+            raise SetupError(f"Not enough free space to install the {label} translation.")
+        with self.translation_archive(code, russian_archive) as archive:
+            catalog.install(archive, current, self.check_cancel, self.notify, require_closed)
         self.remember_language(current, catalog)
         self.save_verification(current)
         return dict(installed=True, ready=True, update_available=False, install_dir=str(current),
                     **self.language_status(current),
-                    message="Portuguese installed. Choose Português (Brasil) before starting. Spanish voices use the optional PS2 Spanish install.")
+                    message=("Russian installed. Choose Русский before starting. Voices stay in English." if code == "ru" else
+                             "Portuguese installed. Choose Português (Brasil) before starting. Spanish voices use the optional PS2 Spanish install."))
 
     def install_spanish(self, archive):
         return self.install_disc_language(archive)
@@ -872,17 +925,18 @@ class Setup:
         require_closed()
         current = self.active()
         if not current or not self.status()["ready"]:
-            raise SetupError("Import or repair your Darkwatch ISO before choosing a language.")
+            raise SetupError("Import or repair your game before choosing a language.")
         self.load_verification(current)
         if value in language_pack.DISC_LANGUAGES:
             self.verify_package()
             if not self.disc_language_valid(current, value):
                 label = language_pack.DISC_LANGUAGES[value]
                 raise SetupError(f"{label} needs a supported PS2 ISO import. Import {label} again or choose English; previous files are kept.")
-        elif value == "pt-BR":
+        elif value in language_pack.TEXT_LANGUAGES:
             self.verify_package()
-            if not self.portuguese_valid(current):
-                raise SetupError("Install the Portuguese translation first, or choose English; previous files are kept.")
+            if not self.text_valid(current, value):
+                label = language_pack.TEXT_LANGUAGES[value]
+                raise SetupError(f"Install the {label} translation first, or choose English; previous files are kept.")
         self.check_cancel()
         require_closed()
         language_pack.select(current, value)
@@ -890,6 +944,7 @@ class Setup:
         return dict(installed=True, ready=True, update_available=False, install_dir=str(current), **self.language_status(current),
                     message=("Idioma: español. Se aplicará al iniciar el juego." if value == "es" else
                              "Idioma: português do Brasil. Será aplicado ao iniciar o jogo." if value == "pt-BR" else
+                             "Русский язык включится при следующем запуске. Озвучка останется английской." if value == "ru" else
                              f"Language: {language_pack.DISC_LANGUAGES[value]}. Applies on the next game launch." if value in language_pack.DISC_LANGUAGES else
                              "Language: English. Applies on the next game launch."))
 
@@ -951,8 +1006,9 @@ class Setup:
             for language, label in language_pack.DISC_LANGUAGES.items():
                 if safe_path(current, "language/" + language).exists() and not self.disc_language_valid(current, language):
                     self.hd_warning = f"{label} needs a supported PS2 ISO import. Import {label} again or choose English; previous files are kept."
-            if safe_path(current, "language/pt-BR").exists() and not self.portuguese_valid(current):
-                self.hd_warning = "The Portuguese translation needs repair. Install Portuguese again; previous files are kept."
+            for code, label in language_pack.TEXT_LANGUAGES.items():
+                if safe_path(current, "language/" + code).exists() and not self.text_valid(current, code):
+                    self.hd_warning = f"The {label} translation needs repair. Install {label} again; previous files are kept."
         self.notify("progress", "Installed files verified", percent=100)
         self.save_verification(current)
         return current
@@ -1097,6 +1153,14 @@ class Setup:
                 self.notify("progress", "The new installation is ready. An older copy was kept: " + str(error), percent=100)
 
     def prepare_shaders(self, current):
+        try:
+            self._prepare_shaders_once(current)
+        except _ShaderStartupExit as error:
+            # One cold-start retry, after the prior worker and reader have exited.
+            diagnostic(f"{error} Retrying shader startup once.")
+            self._prepare_shaders_once(current)
+
+    def _prepare_shaders_once(self, current):
         self.check_cancel()
         require_closed()
         language = language_pack.selected(current)
@@ -1178,8 +1242,11 @@ class Setup:
                     errors.seek(0, os.SEEK_END)
                     errors.seek(max(0, errors.tell() - 512))
                     detail = errors.read().decode("utf-8", errors="replace").strip()
-                    raise SetupError("Shader preparation failed. Please try again." +
-                                     (" " + detail if detail else ""))
+                    stage = f"{completed} of {total}" if total is not None else "startup"
+                    message = f"Shader preparation failed at {stage} (exit 0x{code & 0xffffffff:08X})."
+                    if code == 1 and completed == 0 and not ready and not detail:
+                        raise _ShaderStartupExit(message)
+                    raise SetupError(message + (" " + detail if detail else " Please try again."))
                 self.notify("shader_ready", "Shaders are ready", percent=100, language=language)
             finally:
                 stopped.set()
@@ -1431,9 +1498,9 @@ class Setup:
                 catalog = self.disc_catalog(language)
                 if previous and catalog and safe_path(previous, catalog.directory).exists():
                     needed += sum(row["size"] for row in catalog.files.values())
-            portuguese = getattr(self, "portuguese_catalog", None)
-            if previous and portuguese and safe_path(previous, portuguese.directory).exists():
-                needed += sum(row["size"] for row in portuguese.files.values())
+            for catalog in self.text_catalogs.values():
+                if previous and safe_path(previous, catalog.directory).exists():
+                    needed += sum(row["size"] for row in catalog.files.values())
             if shutil.disk_usage(self.root).free < needed:
                 raise SetupError(f"Not enough free space. Keep at least {needed / (1024 ** 3):.1f} GB free for installation, plus space for your saved data and cache.")
             if extracted:
@@ -1498,19 +1565,19 @@ class Setup:
                     except (OSError, ValueError):
                         gameplay_hd.remove_tree(stage, catalog.directory)
                         self.notify("progress", f"Previous {label} files were kept in the old installation. Import your PS2 ISO or choose English.", percent=97)
-                portuguese = getattr(self, "portuguese_catalog", None)
-                if portuguese:
+                for code, catalog in self.text_catalogs.items():
+                    label = language_pack.TEXT_LANGUAGES[code]
                     try:
-                        preserved = portuguese.preserve(user_data, stage, self.check_cancel, self.copy_file)
+                        preserved = catalog.preserve(user_data, stage, self.check_cancel, self.copy_file)
                         if preserved:
-                            self.remember_language(stage, portuguese)
-                        if not preserved and user_data and safe_path(user_data, portuguese.directory).exists():
-                            self.notify("progress", "Previous Portuguese files were kept in the old installation. Install Portuguese again or choose English.", percent=97)
+                            self.remember_language(stage, catalog)
+                        if not preserved and user_data and safe_path(user_data, catalog.directory).exists():
+                            self.notify("progress", f"Previous {label} files were kept in the old installation. Install {label} again or choose English.", percent=97)
                     except Cancelled:
                         raise
                     except (OSError, ValueError):
-                        gameplay_hd.remove_tree(stage, portuguese.directory)
-                        self.notify("progress", "Previous Portuguese files were kept in the old installation. Install Portuguese again or choose English.", percent=97)
+                        gameplay_hd.remove_tree(stage, catalog.directory)
+                        self.notify("progress", f"Previous {label} files were kept in the old installation. Install {label} again or choose English.", percent=97)
                 try:
                     self.hd_catalog.preserve(user_data, stage, self.check_cancel, self.notify, self.copy_file)
                 except Cancelled:
@@ -1557,10 +1624,11 @@ class Setup:
             if not self.disc_language_valid(current, language, cached=True):
                 label = language_pack.DISC_LANGUAGES[language]
                 raise SetupError(f"{label} needs a supported PS2 ISO import. Import {label} again or choose English; previous files are kept.")
-        elif language == "pt-BR":
-            if not self.portuguese_valid(current, cached=True):
-                raise SetupError("The Portuguese translation needs repair. Install Portuguese again or choose English; previous files are kept.")
-            if safe_path(current, "language/es/assets").exists() and not self.spanish_valid(current, cached=True):
+        elif language in language_pack.TEXT_LANGUAGES:
+            if not self.text_valid(current, language, cached=True):
+                label = language_pack.TEXT_LANGUAGES[language]
+                raise SetupError(f"The {label} translation needs repair. Install {label} again or choose English; previous files are kept.")
+            if language == "pt-BR" and safe_path(current, "language/es/assets").exists() and not self.spanish_valid(current, cached=True):
                 raise SetupError("The optional Spanish voices need repair. Import Spanish again or choose English; previous files are kept.")
         self.save_verification(current)
         self.prepare_shaders(current)
@@ -1618,6 +1686,8 @@ def main(argv=None):
     action.add_argument("--install-german", type=Path)
     action.add_argument("--install-italian", type=Path)
     action.add_argument("--install-portuguese", action="store_true")
+    action.add_argument("--install-russian", action="store_true")
+    parser.add_argument("--russian-archive", type=Path, help=argparse.SUPPRESS)
     action.add_argument("--set-language", choices=("en", *language_pack.LANGUAGES))
     action.add_argument("--verify", action="store_true")
     action.add_argument("--play", action="store_true")
@@ -1626,6 +1696,8 @@ def main(argv=None):
     start_diagnostics(args.install_root, " ".join(sys.argv[1:] if argv is None else map(str, argv)))
     if args.auto_iso_folder and not args.play:
         parser.error("--auto-iso-folder is only available with --play.")
+    if args.russian_archive and not args.install_russian:
+        parser.error("--russian-archive is only available with --install-russian.")
     try:
         if args.check_updates:
             import release_check
@@ -1676,6 +1748,8 @@ def main(argv=None):
                 result = setup.install_disc_language(archive, language)
             elif args.install_portuguese:
                 result = setup.install_portuguese()
+            elif args.install_russian:
+                result = setup.install_russian(args.russian_archive)
             elif args.set_language:
                 result = setup.set_language(args.set_language)
             elif args.set_skip_intro:
@@ -1701,7 +1775,7 @@ def main(argv=None):
     except (SetupError, intake.IntakeError, OSError, ValueError, KeyError, TypeError, BrokenExecutor) as error:
         diagnostic(traceback.format_exc())
         state = dict(ready=False)
-        if (args.install_hd_textures or args.install_spanish or args.install_french or args.install_german or args.install_italian or args.install_portuguese or args.set_language or args.download_update) and "setup" in locals():
+        if (args.install_hd_textures or args.install_spanish or args.install_french or args.install_german or args.install_italian or args.install_portuguese or args.install_russian or args.set_language or args.download_update) and "setup" in locals():
             try:
                 # Optional artwork failure must not disable an otherwise playable install.
                 setup.cancel_file = None

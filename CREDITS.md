@@ -1,5 +1,12 @@
 # Credits
 
+- **NeroNight** reported the disappearing Showdown Animatic after a Deadeye clear.
+- **TGP482 and Joshhhuaaa** contributed the upstream XboxXBERecomp improvements
+  selected for this release.
+- **Darkwatch: Darker Edition** prepared the optional Russian text and subtitle
+  adaptation. Its catalog includes context identifiers and translated text.
+  The player's copy supplies the font artwork and English voice recordings.
+
 - **[@Fr0stban3](https://github.com/Fr0stban3)** suggested more visible blood effects in [#63](https://github.com/linkssy2/DarkwatchDarkerEdition/issues/63).
 
 - **[@Alcostrider](https://github.com/Alcostrider)** suggested the changes in #71–76 and supplied the keyboard and mouse crosshair, precise hits, jump-cancel look, Coyote controls and hit marker patches. The submitted patch headers credit Claude. Ground Pound rebinding was their suggestion in #73.

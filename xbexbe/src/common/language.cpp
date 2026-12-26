@@ -8,13 +8,15 @@
 #include <vector>
 #include <toml++/toml.hpp>
 #include "language_portuguese.h"
+#include "language_russian.h"
+#include "russian_encoding.h"
 #include "language_french.h"
 #include "language_german.h"
 #include "language_italian.h"
 
 namespace darkwatch::language {
 namespace {
-enum class Locale { English, Spanish, Portuguese, French, German, Italian };
+enum class Locale { English, Spanish, Portuguese, French, German, Italian, Russian };
 Locale requested = Locale::English;
 std::atomic<bool> enabled{false};
 using Lines = std::map<uint64_t, std::string>;
@@ -397,6 +399,11 @@ const auto& Copies(Locale locale) {
             std::string guest;
             for (const auto* p = reinterpret_cast<const unsigned char*>(translated); *p;) {
                 unsigned c = *p++;
+                if (selected == Locale::Russian && (c == 0xD0 || c == 0xD1) && (*p & 0xC0) == 0x80) {
+                    const auto code = russian::Encode(((c & 31) << 6) | (*p++ & 63));
+                    guest += char(code ? code : '?');
+                    continue;
+                }
                 if (c >= 0xC2 && c <= 0xC3 && (*p & 0xC0) == 0x80) c = ((c & 31) << 6) | (*p++ & 63);
                 if (c >= 0xE0 && c <= 0xFC && c != 0xF7) c -= 32;
                 guest += char(c);
@@ -405,6 +412,7 @@ const auto& Copies(Locale locale) {
         };
         switch (selected) {
         case Locale::Portuguese: for (const auto& item : copy_portuguese) add(item.english, item.portuguese); break;
+        case Locale::Russian: for (const auto& item : copy_russian) add(item.english, item.russian); break;
         case Locale::French: for (const auto& item : copy_french) add(item.english, item.french); break;
         case Locale::German: for (const auto& item : copy_german) add(item.english, item.german); break;
         case Locale::Italian: for (const auto& item : copy_italian) add(item.english, item.italian); break;
@@ -415,6 +423,7 @@ const auto& Copies(Locale locale) {
     // Construct only the requested dictionary, once; changing locale needs a restart.
     switch (locale) {
     case Locale::Portuguese: { static const auto entries = build(locale); return entries; }
+    case Locale::Russian: { static const auto entries = build(locale); return entries; }
     case Locale::French: { static const auto entries = build(locale); return entries; }
     case Locale::German: { static const auto entries = build(locale); return entries; }
     case Locale::Italian: { static const auto entries = build(locale); return entries; }
@@ -425,7 +434,7 @@ const auto& Copies(Locale locale) {
 void Load(const void* table) {
     const auto* t = static_cast<const toml::table*>(table);
     const auto code = t ? (*t)["language"]["text"].value_or(std::string{}) : std::string{};
-    requested = code == "es" ? Locale::Spanish : code == "pt-BR" ? Locale::Portuguese :
+    requested = code == "ru" ? Locale::Russian : code == "es" ? Locale::Spanish : code == "pt-BR" ? Locale::Portuguese :
         code == "fr" ? Locale::French : code == "de" ? Locale::German : code == "it" ? Locale::Italian : Locale::English;
     enabled = false;
 }
@@ -436,6 +445,7 @@ const char* Code() {
     switch (requested) {
     case Locale::Spanish: return "es";
     case Locale::Portuguese: return "pt-BR";
+    case Locale::Russian: return "ru";
     case Locale::French: return "fr";
     case Locale::German: return "de";
     case Locale::Italian: return "it";
@@ -443,7 +453,7 @@ const char* Code() {
     }
 }
 std::filesystem::path MediaDirectory(const std::filesystem::path& directory) {
-    if (!Translated()) return {};
+    if (!Translated() || requested == Locale::Russian) return {};
     // The community PT-BR text optionally uses an installed Spanish voice track.
     const auto path = directory / "language" / (requested == Locale::Portuguese ? "es" : Code()) / "assets";
     std::error_code error;
@@ -514,6 +524,7 @@ bool Initialize(const std::filesystem::path& directory) {
 }
 bool Spanish() {return enabled.load() && requested == Locale::Spanish;}
 bool Portuguese() {return enabled.load() && requested == Locale::Portuguese;}
+bool Russian() {return enabled.load() && requested == Locale::Russian;}
 bool Translated() {return enabled.load();}
 const char* Text(const char* english) {
     if (!english || !Translated()) return english;

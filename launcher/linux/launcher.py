@@ -4,6 +4,8 @@
 import argparse
 from collections import deque
 from contextlib import contextmanager, ExitStack
+import hashlib
+from http.client import HTTPException
 import importlib.util
 import json
 import os
@@ -14,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -43,11 +46,15 @@ def diagnostic(root, message):
         pass
 
 
-def package_version(root):
+def package_manifest(root):
     manifest = root / "windows/package-manifest.json"
     if manifest.stat().st_size > 8 * 1024 * 1024:
         raise ValueError("Oversized package manifest")
-    value = json.loads(manifest.read_text(encoding="utf-8-sig"))["version"]
+    return json.loads(manifest.read_text(encoding="utf-8-sig"))
+
+
+def package_version(root):
+    value = package_manifest(root)["version"]
     if not isinstance(value, str):
         raise ValueError("Invalid package version")
     return value
@@ -433,6 +440,35 @@ def require_display(action):
                             "No installation files were changed.")
 
 
+def download_russian(root, archive, output, check_cancel):
+    # Proton may lack network access. Use the package's verified pin and HTTPS downloader on Linux.
+    package = root / "windows"
+    name = "payload/russian-catalog.json"
+    try:
+        with (package / name).open("rb") as source:
+            raw = source.read(16385)
+        if len(raw) > 16384 or hashlib.sha256(raw).hexdigest() != package_manifest(root)["files"][name]:
+            raise ValueError("The Russian catalog does not match this launcher.")
+        catalog = json.loads(raw)
+        if catalog["language"] != "ru" or not isinstance(catalog["download"], dict):
+            raise ValueError("Invalid Russian download information.")
+        sys.path.insert(0, str(package / "payload"))
+        try:
+            import release_download
+        finally:
+            sys.path.pop(0)
+
+        def progress(event, message, percent):
+            output(f"{percent}%  Downloading the Russian translation...")
+
+        output("Downloading the Russian translation from GitHub...")
+        release_download.download(catalog["download"], archive, progress, check_cancel)
+        check_cancel()
+    except (OSError, HTTPException, ValueError, KeyError, TypeError, ImportError) as error:
+        check_cancel()
+        raise LauncherError(f"Could not download or verify the Russian translation. {error} Try again.") from None
+
+
 def run_action(root, tools, action, input_path=None, output=print, status=None, content_profile=None):
     require_display(action)
     root = resolve_path(root)
@@ -447,8 +483,8 @@ def run_action(root, tools, action, input_path=None, output=print, status=None, 
             raise LauncherError("The Windows payload is incomplete. Extract the entire Linux package again: " + str(path))
     language = input_path if action in ("--set-language", "--set-diagnostics", "--set-skip-intro") else None
     if language is not None:
-        if language not in (("on", "off") if action in ("--set-diagnostics", "--set-skip-intro") else ("en", "es", "fr", "de", "it", "pt-BR")):
-            raise LauncherError("Choose on or off." if action in ("--set-diagnostics", "--set-skip-intro") else "Choose en, es, fr, de, it or pt-BR.")
+        if language not in (("on", "off") if action in ("--set-diagnostics", "--set-skip-intro") else ("en", "es", "fr", "de", "it", "pt-BR", "ru")):
+            raise LauncherError("Choose on or off." if action in ("--set-diagnostics", "--set-skip-intro") else "Choose en, es, fr, de, it, pt-BR or ru.")
         input_path = None
     if input_path:
         if action == "--use-installation":
@@ -486,7 +522,6 @@ def run_action(root, tools, action, input_path=None, output=print, status=None, 
         if action not in ("--import-game-files", "--import-iso", "--use-iso") or content_profile not in ("original", "enhanced"):
             raise LauncherError("Content choices apply only to fresh installations.")
         command += ["--content-profile", content_profile]
-    diagnostic(root, "Action=" + action + " command=" + repr(command))
     cancelled = False
     playing = False
 
@@ -500,6 +535,10 @@ def run_action(root, tools, action, input_path=None, output=print, status=None, 
             cancel.touch()
             output("Cancel requested. Waiting for the installer to safely finish or roll back...")
 
+    def check_cancel():
+        if cancelled:
+            raise UpdateCancelled("Download cancelled.")
+
     handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
     terminal = False
     failed = False
@@ -508,10 +547,17 @@ def run_action(root, tools, action, input_path=None, output=print, status=None, 
     try:
         for sig in handlers:
             signal.signal(sig, request_cancel)
-        # A separate session lets Ctrl+C reach the backend's cancellation protocol first.
-        with action_lock(root / ".proton/launcher.lock"), subprocess.Popen(command, cwd=package, env=env, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                              encoding="utf-8", errors="replace", start_new_session=True) as process:
+        with action_lock(root / ".proton/launcher.lock"), ExitStack() as resources:
+            if action == "--install-russian":
+                stage = resources.enter_context(tempfile.TemporaryDirectory(prefix=".russian-", dir=root / ".proton"))
+                archive = Path(stage) / "russian-text.zip"
+                download_russian(root, archive, output, check_cancel)
+                command += ["--russian-archive", wine_path(archive)]
+            diagnostic(root, "Action=" + action + " command=" + repr(command))
+            # A separate session lets Ctrl+C reach the backend's cancellation protocol first.
+            process = resources.enter_context(subprocess.Popen(
+                command, cwd=package, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", start_new_session=True))
             for line in process.stdout:
                 diagnostic(root, line.rstrip())
                 try:
@@ -536,6 +582,7 @@ def run_action(root, tools, action, input_path=None, output=print, status=None, 
                            ". HD textures: " + ("installed" if event.get("hd_textures_installed") else "not installed") +
                            ". Language: " + str(event.get("language", "en")) +
                            ". Spanish text: " + ("available" if event.get("spanish_installed") else "unavailable") +
+                           ". Russian text: " + ("available" if event.get("russian_installed") else "unavailable") +
                            ". Portuguese text: " + ("available" if event.get("portuguese_installed") else "unavailable") +
                            ". French: " + ("available" if event.get("french_installed") else "unavailable") +
                            ". German: " + ("available" if event.get("german_installed") else "unavailable") +
@@ -564,6 +611,9 @@ def run_action(root, tools, action, input_path=None, output=print, status=None, 
                     output(line)
             return 1
         return 0
+    except UpdateCancelled as error:
+        output(str(error))
+        return 130
     finally:
         for sig, previous in handlers.items():
             signal.signal(sig, previous)
@@ -605,7 +655,8 @@ def main(argv=None):
     actions.add_argument("--install-german", type=Path, metavar="FILE")
     actions.add_argument("--install-italian", type=Path, metavar="FILE")
     actions.add_argument("--install-portuguese", action="store_true")
-    actions.add_argument("--set-language", choices=("en", "es", "fr", "de", "it", "pt-BR"))
+    actions.add_argument("--install-russian", action="store_true", help="Download and install Russian text and subtitles with English voices.")
+    actions.add_argument("--set-language", choices=("en", "es", "fr", "de", "it", "pt-BR", "ru"))
     actions.add_argument("--set-diagnostics", choices=("on", "off"))
     actions.add_argument("--set-skip-intro", choices=("on", "off"))
     actions.add_argument("--use-installation", type=Path, metavar="FOLDER", help="reuse existing game data in place")
@@ -642,14 +693,14 @@ def main(argv=None):
             print(release_text(check_releases(root)))
             return 0
         tools = umu_tools(args.proton) if args.umu else steam_tools(args.steam_root, args.proton)
-        for name in ("import_game_files", "import_iso", "use_iso", "install_hd_textures", "install_spanish", "install_french", "install_german", "install_italian", "install_portuguese", "set_language", "set_diagnostics", "set_skip_intro", "use_installation", "update", "verify", "play", "status"):
+        for name in ("import_game_files", "import_iso", "use_iso", "install_hd_textures", "install_spanish", "install_french", "install_german", "install_italian", "install_portuguese", "install_russian", "set_language", "set_diagnostics", "set_skip_intro", "use_installation", "update", "verify", "play", "status"):
             value = getattr(args, name)
             if value:
                 return run_action(root, tools, "--" + name.replace("_", "-"), value if isinstance(value, (Path, str)) else None, **({"content_profile": args.content_profile} if args.content_profile is not None else {}))
         if not sys.stdin.isatty():
             parser.error("Choose an action such as --status, --update, --use-installation FOLDER, --use-iso FILE, --import-iso FILE, or --play.")
         choices = {"1": "--import-iso", "2": "--use-installation", "3": "--verify", "4": "--status",
-                   "5": "--update", "6": "--install-hd-textures", "7": "--install-spanish", "8": "--set-language", "9": "--set-diagnostics", "10": "--install-portuguese"}
+                   "5": "--update", "6": "--install-hd-textures", "7": "--install-spanish", "8": "--set-language", "9": "--set-diagnostics", "10": "--install-portuguese", "11": "--install-russian"}
         menu = "home"
         pending_release = None if managed else start_release_check(root)
         if detect_assets_iso(root, tools):
@@ -676,7 +727,7 @@ def main(argv=None):
                       "1 Select Game\n2 Use Existing Install\n3 Verify files\n4 Status\n\n"
                       "TEXTURES & LANGUAGES\n"
                       "6 Install HD texture pack\n7 Install language from PS2 ISO\n"
-                      "8 Language / Idioma\n10 Install Portuguese translation (HNNEWGAMES)\n\n"
+                      "8 Language / Idioma\n10 Install Portuguese translation (HNNEWGAMES)\n11 Download and install Russian translation (English voices)\n\n"
                       "UPDATES & SUPPORT\n"
                       "5 Update Installation\n9 Diagnostic logging\n\n0 Back")
             elif menu == "source":
@@ -735,9 +786,9 @@ def main(argv=None):
                 if path not in ("on", "off"):
                     continue
             if action == "--set-language":
-                path = input("English en / Español es / Français fr / Deutsch de / Italiano it / Português (Brasil) pt-BR (blank to cancel): ").strip()
+                path = input("English en / Español es / Français fr / Deutsch de / Italiano it / Português (Brasil) pt-BR / Русский ru (blank to cancel): ").strip()
                 path = "pt-BR" if path.lower() == "pt-br" else path.lower()
-                if path not in ("en", "es", "fr", "de", "it", "pt-BR"):
+                if path not in ("en", "es", "fr", "de", "it", "pt-BR", "ru"):
                     continue
             if action in ("--import-game-files", "--import-iso", "--use-iso", "--install-hd-textures", "--install-spanish", "--install-french", "--install-german", "--install-italian", "--use-installation"):
                 value = input(("Folder path" if action in ("--use-installation", "--import-game-files") else "File path") + " (blank to cancel): ").strip()
