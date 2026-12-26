@@ -18,7 +18,8 @@ SOURCE_SHA = 'cab37ad6d148fbef05bd859b91d51c0d8b905a7f9e918703c54aed35ceedd0ea'
 
 
 def _point(p, matrix):
-    return tuple(sum(p[i]*matrix[i*4+j] for i in range(3))+matrix[12+j] for j in range(3))
+    # The dropped clip radius is serialized as text. Python 3.12 changed float sum rounding.
+    return tuple(math.fsum(p[i]*matrix[i*4+j] for i in range(3))+matrix[12+j] for j in range(3))
 
 
 def _inverse(matrix):

@@ -1,6 +1,5 @@
 """Enroll shared campaign NPCs and visible equipment; never change layouts or scripts."""
 from copy import deepcopy
-import hashlib
 import mmap
 from pathlib import Path
 
@@ -77,7 +76,7 @@ def prepare_archive(source, destination, profile, cancel=lambda: None):
     source, destination = Path(source), Path(destination)
     expected_size, expected_hash = BASE_PACKS[profile]
     with source.open('rb') as stream:
-        if source.stat().st_size != expected_size or hashlib.file_digest(stream, 'sha256').hexdigest() != expected_hash:
+        if source.stat().st_size != expected_size or archive.sha_stream(stream) != expected_hash:
             raise ValueError('Campaign networking source archive differs from the prepared profile')
     cancel()
     with source.open('rb') as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as raw:

@@ -328,7 +328,7 @@ def prepare(assets, payload, cancel=lambda: None, progress=lambda message: None,
         for name, pin in metadata['originals'].items():
             cancel()
             stream = stack.enter_context((assets / name).open('rb'))
-            if os.fstat(stream.fileno()).st_size != pin['size'] or hashlib.file_digest(stream, 'sha256').hexdigest() != pin['sha256']:
+            if os.fstat(stream.fileno()).st_size != pin['size'] or pck.sha_stream(stream) != pin['sha256']:
                 raise ValueError(f'Unsupported original character archive: {name}')
             streams[name] = stream
         progress('Preparing selectable characters...')

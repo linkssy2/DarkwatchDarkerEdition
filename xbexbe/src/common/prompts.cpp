@@ -563,13 +563,23 @@ bool BuildAccentAtlas(PromptHd& atlas) {
         darkwatch::hd_ui::font_detail::RestoreCell(kAtlasWidth,atlas.original,cell,atlas.pixels);
     atlas.id=Hash(atlas.pixels);return true;
 }
+uint32_t CreateLetterAtlas(X86Context& ctx,uint8_t* base,const PromptHd& atlas) {
+    auto rgba=atlas.original;
+    for(size_t i=0;i<rgba.size();i+=4)std::swap(rgba[i],rgba[i+2]);
+    const auto texture=CreateAtlas(ctx,base,atlas.height,rgba);
+    // The native font draw at 0x126D0E sets state 9 from the low filter
+    // byte. Use the game's linear mode (0x1D9531) on our Cyrillic sheets.
+    // Preserve addressing, other fonts, keycaps and the raster itself.
+    if(texture && darkwatch::language::Russian() && Span(base,texture,0x58) &&
+       base[texture+0x50]==1)base[texture+0x50]=2;
+    return texture;
+}
 bool EnsureAccentAtlas(X86Context& ctx,uint8_t* base) {
     if(g_accent_texture)return true;
     if(g_accent_failed)return false;
     g_accent_failed=true;
     auto atlas=std::make_shared<PromptHd>();if(!BuildAccentAtlas(*atlas))return false;
-    auto rgba=atlas->original;for(size_t i=0;i<rgba.size();i+=4)std::swap(rgba[i],rgba[i+2]);
-    const auto texture=CreateAtlas(ctx,base,atlas->height,rgba);if(!texture)return false;
+    const auto texture=CreateLetterAtlas(ctx,base,*atlas);if(!texture)return false;
     for(auto& font:g_accent_fonts)for(auto& glyph:font.glyphs)glyph.texture=texture;
     g_accent_texture=texture;
     std::atomic_store_explicit(&g_accent_hd,std::shared_ptr<const PromptHd>(atlas),std::memory_order_release);
@@ -657,8 +667,7 @@ bool EnsureTitleAtlas(X86Context& ctx,uint8_t* base) {
     if(g_title_texture)return true;
     if(g_title_failed)return false;
     g_title_failed=true;auto atlas=std::make_shared<PromptHd>();if(!BuildTitleAtlas(*atlas))return false;
-    auto rgba=atlas->original;for(size_t i=0;i<rgba.size();i+=4)std::swap(rgba[i],rgba[i+2]);
-    const auto texture=CreateAtlas(ctx,base,atlas->height,rgba);if(!texture)return false;
+    const auto texture=CreateLetterAtlas(ctx,base,*atlas);if(!texture)return false;
     for(auto& glyph:g_title_glyphs)glyph.texture=texture;
     g_title_texture=texture;
     std::atomic_store_explicit(&g_title_hd,std::shared_ptr<const PromptHd>(atlas),std::memory_order_release);

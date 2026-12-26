@@ -1,8 +1,40 @@
 #include "xbe_xrevive_popups.h"
 #include <chrono>
 #include <thread>
+#ifdef DARKWATCH_NATIVE_LINUX
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace trial_xrevive {
+#ifdef DARKWATCH_NATIVE_LINUX
+inline std::filesystem::path PopupPath(){
+    if(const char* file=std::getenv("XREVIVE_POPUP_FILE"))
+        return *file=='/'?file:std::filesystem::path{};
+    const char* data=std::getenv("XDG_DATA_HOME");
+    const char* home=std::getenv("HOME");
+    std::filesystem::path root;
+    if(data&&*data=='/')root=data;
+    else if(home&&*home=='/')root=std::filesystem::path(home)/".local/share";
+    else return {};
+    return root/"com.teraflopping.xrevive/game-popups.json";
+}
+inline bool Read(const std::filesystem::path& path,std::vector<Popup>& rows){
+    const int directory=open(path.parent_path().c_str(),O_RDONLY|O_CLOEXEC|O_DIRECTORY|O_NOFOLLOW);
+    if(directory<0)return false;
+    const int file=openat(directory,path.filename().c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    close(directory);
+    if(file<0)return false;
+    struct stat info{};
+    char bytes[MaxFile+1];
+    const bool valid=fstat(file,&info)==0&&S_ISREG(info.st_mode)&&info.st_uid==geteuid()&&
+        info.st_size>0&&info.st_size<=off_t(MaxFile);
+    const auto count=valid?read(file,bytes,sizeof bytes):-1;
+    close(file);
+    return valid&&count==info.st_size&&Parse(std::string_view(bytes,count),rows);
+}
+#else
 inline std::wstring PopupPath(){
     wchar_t buffer[32768];SetLastError(ERROR_SUCCESS);
     DWORD n=GetEnvironmentVariableW(L"XREVIVE_POPUP_FILE",buffer,32768);
@@ -42,6 +74,7 @@ inline bool Read(const std::wstring& path,std::vector<Popup>& rows){
     CloseHandle(file);
     return ok&&Parse(text,rows);
 }
+#endif
 class Reader {
     std::mutex mutex;
     std::vector<Popup> rows;
@@ -49,7 +82,7 @@ class Reader {
 public:
     Reader(){
         try{
-            const std::wstring path=PopupPath();if(path.empty())return;
+            const auto path=PopupPath();if(path.empty())return;
             worker=std::jthread([this,path](std::stop_token stop){
                 while(!stop.stop_requested()){
                     try{

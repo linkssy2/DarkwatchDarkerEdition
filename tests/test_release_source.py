@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +52,25 @@ class SourceTests(unittest.TestCase):
                          hashlib.sha1(b'blob 14\0'+data).hexdigest())
         self.assertEqual(self.expected['README.md']['mode'], '100644')
         self.assertEqual(self.expected['scripts/start.sh']['mode'], '100755')
+
+    def test_archive_must_match_audited_tree_including_native_launcher_mode(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / 'Darkwatch-Darker-Edition-1.2.3-Source.zip'
+            for fault in ('', 'mode', 'content', 'extra'):
+                with zipfile.ZipFile(archive, 'w') as z:
+                    for name, row in self.expected.items():
+                        info = zipfile.ZipInfo(archive.stem + '/' + name)
+                        info.external_attr = (0o100644 if fault == 'mode' else int(row['mode'], 8)) << 16
+                        data = (self.root / name).read_bytes()
+                        z.writestr(info, data[::-1] if fault == 'content' else data)
+                    if fault == 'extra':
+                        z.writestr('other', b'untracked')
+                self.audit['archive'] = dict(sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+                if fault:
+                    with self.assertRaises(source.SourceMismatch):
+                        source.verify_archive(archive, self.root, self.audit, '1.2.3')
+                else:
+                    self.assertEqual(source.verify_archive(archive, self.root, self.audit, '1.2.3'), self.expected)
 
     def test_matching_main_and_tag_use_only_get_requests(self):
         request = self.api()
@@ -149,6 +169,5 @@ class SourceTests(unittest.TestCase):
 
 
 
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

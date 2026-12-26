@@ -127,8 +127,9 @@ class LauncherPackageTests(unittest.TestCase):
         self.assertIn('DARKER EDITION   /   ' + version + '"',
                       (ROOT / 'launcher/MainWindow.xaml').read_text(encoding='utf-8'))
         self.assertIn('Darkwatch: Darker Edition - ' + version + '\n', package.GENERATED['README.txt'])
-        self.assertTrue((ROOT / 'launcher/linux/README-LINUX.md').read_text(encoding='utf-8').startswith(
-            '# Darkwatch: Darker Edition ' + version + ' —'))
+        native = (ROOT / 'scripts/package_native_linux.py').read_text(encoding='utf-8')
+        self.assertIn('VERSION = "' + version + '"', native)
+        self.assertIn('Darkwatch Darker Edition | Native Linux ' + version + '\n', native)
 
     def test_spanish_is_generated_from_own_disc_without_bundled_game_text(self):
         with patch.object(package, 'hd_sources', return_value={}):

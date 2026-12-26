@@ -1,11 +1,9 @@
 # Building from this source snapshot
 
-This is the maintained XboxXBERecomp integration, not a copy of the original
-game source. You must supply the supported original Xbox disc. Generated title
+This snapshot contains the maintained XboxXBERecomp integration. You must supply the supported original Xbox disc. Generated title
 C++, the Xbox executable, game archives, videos and the assembled HD pack are
 created locally and must not be committed or redistributed with this source.
-The Windows player package contains compiled recompiled gameplay; it is not
-only a generic emulator or launcher.
+Both player packages include compiled executables.
 
 ## Windows build requirements
 
@@ -50,8 +48,8 @@ The first build fetches the pinned XboxXBERecomp checkout, applies
 XBE, and builds the development runtime. The release build uses a separate
 object/output directory and reuses those dependency source checkouts. Running
 `-Release` before the first build currently fails because those checkouts do not
-exist. `dependencies.lock.json` records the revisions retained from version 0.1
-for version 0.9.0; dependency tags in the SDK should resolve to those commits.
+exist. `dependencies.lock.json` records the retained Windows dependency pins and
+separate native Linux revisions.
 
 `-Stage Recompile` regenerates title code without rebuilding the runtime.
 `-Stage Symbols` records a signature-scan comparison without replacing the
@@ -85,7 +83,7 @@ The public source is therefore not yet a one-command clean-machine packager.
 After provisioning and a successful release runtime build:
 
 ```powershell
-./scripts/build-launcher.ps1 -Output 'C:/build-output/Darkwatch-0.9.0'
+./scripts/build-launcher.ps1 -Output 'C:/build-output/Darkwatch-0.9.1'
 ```
 
 The output directory must not already exist. The script builds both launcher
@@ -94,28 +92,61 @@ enhancement PNGs, authored Cassidy/Tala hand repaints and edited branding, while
 original disc files, character archives and assembled packs are excluded. Import and shader preparation happen locally
 when the player supplies their disc. Keep all package files together.
 
-## Linux 0.9.0 compatibility package
+## Native Linux x86-64
 
-`launcher/linux/` provides the experimental Linux launcher for an already built
-Windows package. It runs the packaged import backend and game through the
-player's Proton installation; it does not compile the D3D12 runtime for Linux.
-See its [README](../launcher/linux/README-LINUX.md) for the host requirements and commands.
-The native runtime and package build instructions above still require Windows.
+The 0.9.1 launcher, game and HD UI builder run natively. To reproduce this
+build, first complete the Windows runtime build above. Make its project tree
+available under Linux, including `game_files/`, the matching
+`build/xbexbe-release/build-manifest.json`, `xbexbe/generated/game/`, SDK
+checkouts and `build/xbexbe/_deps/`. Use the same paths relative to the
+project root. Keep source bytes and line endings unchanged. The native helper
+verifies every shared translation file, the disc revision and the SDK patch.
 
-After producing a verified Windows release directory, make the experimental
-archive without adding installed game data:
+Use x86-64 Linux with Clang 22, LLD, CMake 3.22+, Python 3.9+, Ninja, git, patch,
+pkg-config, Vulkan, FAudio, OpenSSL, libcurl and libpng development packages.
+Install SDL desktop development dependencies, patchelf and squashfs-tools.
+Use a separate native build directory on a Linux filesystem. From the
+project root, run
 
-```powershell
-.venv/Scripts/python.exe tools/package_linux.py --windows-package 'C:/build-output/Darkwatch-0.9.0' --output 'C:/build-output/Darkwatch-0.9.0-Linux-Proton-Experimental.tar.gz' --audit 'C:/build-output/linux-package-audit.json'
+```sh
+python3 -B scripts/build_native_linux.py --bootstrap --verify-only
+python3 -B scripts/build_native_linux.py --jobs 4
+python3 -B -m unittest discover -s tests -p 'test_native_linux*.py'
+python3 -B -m unittest discover -s tests -p 'test_xbexbe_linux_audio.py'
 ```
 
-The packager copies the verified Windows allowlist under `windows/`, adds only
-the approved Proton wrapper files and Linux README, then reads back and
-hashes every archive member. It refuses to overwrite an existing archive.
+Only `--bootstrap` fetches missing source checkouts. Omit it on subsequent
+offline builds. The script checks the revisions in `dependencies.lock.json`
+and refuses to overwrite existing modified checkouts. It runs CTest and
+records the input hashes, native sources and three output hashes in
+`~/darkwatch-native/build/native-inputs.json`.
 
-The wrapper uses the existing disc verification, portable data and shader
-preparation paths. Synthetic wrapper tests do not verify actual Linux graphics,
-audio, controller behavior or performance. No tested Proton version is claimed.
+The Linux runtime uses the shared TGP482 SDK with the Vulkan and SPIR-V
+implementation from digitalpigskin/XboxXBERecomp. CMake applies
+`patches/xbexbe-linux.patch` to build-directory copies. Linux compiles shaders
+on demand and uses depth-based screen-space ambient occlusion. Results can
+differ from Windows XeGTAO.
+
+### Package the AppImage
+
+The packager expects the Ubuntu-style x86-64 paths for FAudio, stb, SDL2,
+and their license notices. Supply the x86-64
+[AppImage type-2 runtime](https://github.com/AppImage/type2-runtime)
+at revision `fedfad51acc2860b2916a1eef32ba4a500ff31ef` in
+`~/darkwatch-native/deps/runtime-x86_64` and its LICENSE in
+`~/darkwatch-native/deps/appimage-license.txt`. The packager checks both
+SHA-256 pins. Use a new destination directory for every run.
+
+```sh
+python3 -B scripts/package_native_linux.py \
+  --appimage-deps "$HOME/darkwatch-native/deps" \
+  --destination "$HOME/darkwatch-native/package-0.9.1"
+```
+
+Verify `audit.json` against the resulting `Darkwatch-Linux-x64.AppImage`.
+The fallback tarball contains the same native files and `Darkwatch.sh`.
+The historical Proton wrapper in `launcher/linux/` is kept for reference.
+The native setup and migration code lives in `launcher/native_linux/`.
 
 ## Tests
 
@@ -143,7 +174,7 @@ or complete shader coverage.
 ## Russian text and subtitles
 
 Both player packages include `launcher/russian-catalog.json`. The launcher
-fetches the separate Russian translation when requested. To publish the text,
+can fetch the separate Russian translation or verify an offline ZIP or BIN. To publish the text,
 attach the exact bytes of `launcher/russian-text.zip` under the asset name
 specified by the catalog. This ZIP stays in the developer source for rebuilds.
 When changing the translation, assign a new PACK_VERSION in the compiler.
@@ -189,9 +220,10 @@ The maintained native address-key headers are included as metadata. Original
 native body/byte regression fixtures and private acceptance recordings remain
 excluded. Synthetic source tests do not establish live gameplay acceptance.
 
-Version 0.9.0 retains the pinned SDK revision with an updated maintained patch.
-Source checks cover the exported synthetic suite and native host fixtures; they
-do not replace a clean-machine full rebuild or full-campaign testing. Live acceptance is recorded separately from these source checks.
+Version 0.9.1 retains the original SDK pin for translation and adds a separate
+Linux platform patch. Source checks cover the exported synthetic suite and
+native host fixtures. A clean-machine rebuild and a full campaign run require
+separate verification.
 
 Spanish, French, German and Italian text, mapped dialogue and compatible movie
 audio are generated locally from the player's supported PAL PS2 SLES-53564 disc.
@@ -202,10 +234,10 @@ Portuguese adaptation from the pinned fan-mod input and the user's discs.
 Its exact translated-text-only ZIP is also included for launcher packaging,
 with attribution and provenance. It contains no original English table or media.
 
-The existing five-part 0.7 optional HD download remains compatible. It is not
-included here; do not rebuild or redownload it merely for this runtime update.
-The current release build excludes development-only activation paths and defaults
-diagnostics to off. Follow the explicit `-Release` command for player packages.
+The existing five-part 0.7 optional HD download remains compatible. Existing
+users can keep it. The current release build excludes development-only activation
+paths and defaults diagnostics to off. Use the `-Release -Online` command shown
+above for player packages.
 
 ## Fresh-install content choice
 
@@ -215,7 +247,7 @@ import to prepare that content. Existing installations preserve their choice;
 switching content profiles requires a separate fresh installation. Optional HD
 gameplay textures are separate from this choice.
 
-Version 0.9.0 original-only installations remain first-person and use original
+Version 0.9.1 original-only installations remain first-person and use original
 playable models and animations. Campaign/co-op skip the expanded character
 picker; versus retains the original Troopers. Enhanced preparation preserves
 the approved model/animation output hashes. Preparation workers keep resource

@@ -5,8 +5,16 @@
 #include <filesystem>
 #include <string_view>
 #include <cstdlib>
+#ifdef DARKWATCH_NATIVE_LINUX
+#include <fcntl.h>
+#include <openssl/evp.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#else
 #include <windows.h>
 #include <bcrypt.h>
+#endif
 
 namespace {
 struct ArchivePin { const char* guest_path; uint64_t size; std::string_view sha256; };
@@ -249,9 +257,40 @@ const std::array<ArchivePin, 3>& AdmittedArchives() {
     return kAdmittedCharacterArchives;
 }
 
-HANDLE OpenCharacterArchive(const ArchivePin& pin) {
+#ifdef DARKWATCH_NATIVE_LINUX
+using ArchiveHandle = int;
+constexpr ArchiveHandle kInvalidArchive = -1;
+void CloseArchive(ArchiveHandle file) { close(file); }
+#else
+using ArchiveHandle = HANDLE;
+const ArchiveHandle kInvalidArchive = INVALID_HANDLE_VALUE;
+void CloseArchive(ArchiveHandle file) { CloseHandle(file); }
+#endif
+
+ArchiveHandle OpenCharacterArchive(const ArchivePin& pin) {
     const auto host = kernel::ResolvePath(pin.guest_path, 0);
-    if (host.empty() || pin.sha256.size() != 64) return INVALID_HANDLE_VALUE;
+    if (host.empty() || pin.sha256.size() != 64) return kInvalidArchive;
+#ifdef DARKWATCH_NATIVE_LINUX
+    const int file = open(host.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (file == kInvalidArchive) return file;
+    struct stat info{};
+    bool ok = fstat(file, &info) == 0 && S_ISREG(info.st_mode) && uint64_t(info.st_size) == pin.size &&
+              flock(file, LOCK_SH | LOCK_NB) == 0;
+    EVP_MD_CTX* hash = ok ? EVP_MD_CTX_new() : nullptr;
+    ok = hash && EVP_DigestInit_ex(hash, EVP_sha256(), nullptr) == 1;
+    std::array<unsigned char, 64 * 1024> buffer{};
+    uint64_t total = 0;
+    while (ok && total < pin.size) {
+        const auto count = read(file, buffer.data(), buffer.size());
+        ok = count > 0 && EVP_DigestUpdate(hash, buffer.data(), size_t(count)) == 1;
+        if (ok) total += uint64_t(count);
+    }
+    std::array<unsigned char, 32> digest{};
+    unsigned length = 0;
+    if (ok) ok = total == pin.size && read(file, buffer.data(), 1) == 0 &&
+                 EVP_DigestFinal_ex(hash, digest.data(), &length) == 1 && length == digest.size();
+    EVP_MD_CTX_free(hash);
+#else
     const auto path = std::filesystem::u8path(host);
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                               FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
@@ -277,30 +316,31 @@ HANDLE OpenCharacterArchive(const ArchivePin& pin) {
     if (ok) ok = BCryptFinishHash(hash, digest.data(), ULONG(digest.size()), 0) >= 0;
     if (hash) BCryptDestroyHash(hash);
     if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+#endif
     constexpr char hex[] = "0123456789abcdef";
     for (size_t i = 0; ok && i < digest.size(); ++i)
         ok = pin.sha256[i * 2] == hex[digest[i] >> 4] && pin.sha256[i * 2 + 1] == hex[digest[i] & 15];
     if (ok) return file;
-    CloseHandle(file);
-    return INVALID_HANDLE_VALUE;
+    CloseArchive(file);
+    return kInvalidArchive;
 }
 
 struct CharacterArchiveSet {
-    std::array<HANDLE, 3> handles{INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE};
+    std::array<ArchiveHandle, 3> handles{kInvalidArchive, kInvalidArchive, kInvalidArchive};
     bool ready = false;
     explicit CharacterArchiveSet(const std::array<ArchivePin, 3>& pins) {
         try {
             for (size_t i = 0; i < pins.size(); ++i) {
                 handles[i] = OpenCharacterArchive(pins[i]);
-                if (handles[i] == INVALID_HANDLE_VALUE) { Close(); return; }
+                if (handles[i] == kInvalidArchive) { Close(); return; }
             }
             ready = true;
         } catch (...) { Close(); }
     }
     void Close() {
         for (auto& handle : handles) {
-            if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
-            handle = INVALID_HANDLE_VALUE;
+            if (handle != kInvalidArchive) CloseArchive(handle);
+            handle = kInvalidArchive;
         }
         ready = false;
     }
@@ -341,7 +381,7 @@ bool DarkwatchOriginalContentReady() {
 
 bool DarkwatchCharacterContentReady() {
     if (CampaignFeedbackReady()) return true;
-    // Call after mounting D: and before guest archive opens; retained locks force their read-only fallback.
+    // Retained handles deny guest writes on Windows. Linux mounts the verified disc data read-only.
     static const CharacterArchiveSet content(AdmittedArchives());
     return content.ready;
 }

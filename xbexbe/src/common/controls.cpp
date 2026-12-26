@@ -1,6 +1,11 @@
+#ifdef DARKWATCH_NATIVE_LINUX
+#include <SDL3/SDL.h>
+namespace input { void GamepadEvent(const SDL_Event& event); }
+#else
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +16,48 @@
 
 namespace darkwatch {
 namespace {
+#ifdef DARKWATCH_NATIVE_LINUX
+// Keep the existing saved bindings and title prompt IDs across platforms.
+constexpr uint32_t VK_LBUTTON = 1, VK_RBUTTON = 2, VK_MBUTTON = 4, VK_XBUTTON1 = 5, VK_XBUTTON2 = 6;
+constexpr uint32_t VK_BACK = 8, VK_RETURN = 13, VK_SHIFT = 16, VK_CONTROL = 17, VK_MENU = 18, VK_ESCAPE = 27;
+constexpr uint32_t VK_DELETE = 0x2e, VK_LWIN = 0x5b, VK_RWIN = 0x5c, VK_F1 = 0x70, VK_F3 = 0x72, VK_F10 = 0x79;
+struct KeyName { SDL_Scancode scan; uint32_t key; const char* label; };
+constexpr KeyName kKeys[] = {
+    {SDL_SCANCODE_BACKSPACE, VK_BACK, "Backspace"}, {SDL_SCANCODE_TAB, 9, "Tab"},
+    {SDL_SCANCODE_RETURN, VK_RETURN, "Enter"}, {SDL_SCANCODE_KP_ENTER, VK_RETURN, "Enter"},
+    {SDL_SCANCODE_LSHIFT, VK_SHIFT, "Shift"}, {SDL_SCANCODE_RSHIFT, VK_SHIFT, "Shift"},
+    {SDL_SCANCODE_LCTRL, VK_CONTROL, "Ctrl"}, {SDL_SCANCODE_RCTRL, VK_CONTROL, "Ctrl"},
+    {SDL_SCANCODE_LALT, VK_MENU, "Alt"}, {SDL_SCANCODE_RALT, VK_MENU, "Alt"},
+    {SDL_SCANCODE_PAUSE, 19, "Pause"}, {SDL_SCANCODE_CAPSLOCK, 20, "Caps Lock"},
+    {SDL_SCANCODE_ESCAPE, VK_ESCAPE, "Esc"}, {SDL_SCANCODE_SPACE, 32, "Space"},
+    {SDL_SCANCODE_PAGEUP, 0x21, "Page Up"}, {SDL_SCANCODE_PAGEDOWN, 0x22, "Page Down"},
+    {SDL_SCANCODE_END, 0x23, "End"}, {SDL_SCANCODE_HOME, 0x24, "Home"},
+    {SDL_SCANCODE_LEFT, 0x25, "Left"}, {SDL_SCANCODE_UP, 0x26, "Up"},
+    {SDL_SCANCODE_RIGHT, 0x27, "Right"}, {SDL_SCANCODE_DOWN, 0x28, "Down"},
+    {SDL_SCANCODE_PRINTSCREEN, 0x2c, "Print Screen"}, {SDL_SCANCODE_INSERT, 0x2d, "Insert"},
+    {SDL_SCANCODE_DELETE, VK_DELETE, "Delete"}, {SDL_SCANCODE_LGUI, VK_LWIN, "Left Super"},
+    {SDL_SCANCODE_RGUI, VK_RWIN, "Right Super"}, {SDL_SCANCODE_APPLICATION, 0x5d, "Menu"},
+    {SDL_SCANCODE_KP_MULTIPLY, 0x6a, "Num *"}, {SDL_SCANCODE_KP_PLUS, 0x6b, "Num +"},
+    {SDL_SCANCODE_KP_MINUS, 0x6d, "Num -"}, {SDL_SCANCODE_KP_PERIOD, 0x6e, "Num ."},
+    {SDL_SCANCODE_KP_DIVIDE, 0x6f, "Num /"}, {SDL_SCANCODE_NUMLOCKCLEAR, 0x90, "Num Lock"},
+    {SDL_SCANCODE_SCROLLLOCK, 0x91, "Scroll Lock"}, {SDL_SCANCODE_SEMICOLON, 0xba, ";"},
+    {SDL_SCANCODE_EQUALS, 0xbb, "="}, {SDL_SCANCODE_COMMA, 0xbc, ","}, {SDL_SCANCODE_MINUS, 0xbd, "-"},
+    {SDL_SCANCODE_PERIOD, 0xbe, "."}, {SDL_SCANCODE_SLASH, 0xbf, "/"}, {SDL_SCANCODE_GRAVE, 0xc0, "`"},
+    {SDL_SCANCODE_LEFTBRACKET, 0xdb, "["}, {SDL_SCANCODE_BACKSLASH, 0xdc, "\\"},
+    {SDL_SCANCODE_RIGHTBRACKET, 0xdd, "]"}, {SDL_SCANCODE_APOSTROPHE, 0xde, "'"},
+    {SDL_SCANCODE_NONUSBACKSLASH, 0xe2, "ISO \\"},
+};
+
+uint32_t VirtualKey(SDL_Scancode scan) {
+    if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z) return 'A' + scan - SDL_SCANCODE_A;
+    if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_0) return '0' + (1 + scan - SDL_SCANCODE_1) % 10;
+    if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_0) return 0x60 + (1 + scan - SDL_SCANCODE_KP_1) % 10;
+    if (scan >= SDL_SCANCODE_F1 && scan <= SDL_SCANCODE_F12) return VK_F1 + scan - SDL_SCANCODE_F1;
+    if (scan >= SDL_SCANCODE_F13 && scan <= SDL_SCANCODE_F24) return VK_F1 + 12 + scan - SDL_SCANCODE_F13;
+    for (const auto& binding : kKeys) if (binding.scan == scan) return binding.key;
+    return 0;
+}
+#endif
 std::mutex g_controls_lock, g_capture_lock, g_walk_lock;
 struct WalkState { uint64_t epoch = 0; uint32_t owner = 0; bool held = false, walking = false; };
 std::array<WalkState, 4> g_walk;
@@ -295,6 +342,95 @@ uint32_t ControlsTakeCapture() {
     return result;
 }
 
+// Both event paths hold g_capture_lock while completing a binding.
+static void CaptureKey(uint32_t key) {
+    if (key == VK_ESCAPE) { g_captured = kCaptureCancelled; g_capturing = false; }
+    else if (key == VK_BACK || key == VK_DELETE) { g_captured = kCaptureClear; g_capturing = false; }
+    else if (!key || key > input::kMouseWheelDown || key == VK_F1 || key == VK_F3 || key == VK_F10 || key == VK_LWIN || key == VK_RWIN) {
+        g_captured = kCaptureReserved;
+    } else { g_captured = key; g_capturing = false; }
+}
+
+#ifdef DARKWATCH_NATIVE_LINUX
+void ControlsEvent(SDL_Window* window, const SDL_Event& event) {
+    static double x_remainder = 0, y_remainder = 0, wheel_remainder = 0;
+    const auto counts = [](double& remainder, double value) {
+        const double total = std::clamp(remainder + value, double(INT32_MIN), double(INT32_MAX));
+        remainder = total - std::trunc(total);
+        return int32_t(total);
+    };
+    const auto pointer = [window](float x, float y, bool motion) {
+        int w, h;
+        if (SDL_GetWindowSize(window, &w, &h) && w > 0 && h > 0)
+            input::PointerPosition(int32_t(x), int32_t(y), w, h, motion);
+    };
+    const auto capture = [](uint32_t key, bool repeat = false) {
+        std::lock_guard lock(g_capture_lock);
+        if (!g_capturing) return false;
+        if (!repeat) CaptureKey(key);
+        return true;
+    };
+    switch (event.type) {
+        case SDL_EVENT_GAMEPAD_ADDED:
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            input::GamepadEvent(event);
+            return;
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+        case SDL_EVENT_WINDOW_DESTROYED: {
+            input::SetActive(false);
+            input::SetForeground(false);
+            input::CancelPadCapture();
+            x_remainder = y_remainder = wheel_remainder = 0;
+            std::lock_guard lock(g_capture_lock);
+            if (g_capturing) CaptureKey(VK_ESCAPE);
+            return;
+        }
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            input::SetForeground(true);
+            input::SetActive(true);
+            [[fallthrough]];
+        case SDL_EVENT_WINDOW_RESIZED: {
+            float x, y;
+            SDL_GetMouseState(&x, &y);
+            pointer(x, y, false);
+            return;
+        }
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP: {
+            const uint32_t key = VirtualKey(event.key.scancode);
+            if (event.key.down && capture(key, event.key.repeat)) return;
+            if (!key) return;
+            if (key == VK_ESCAPE) input::PointerButton(key, event.key.down);
+            input::Key(key, event.key.down, event.key.repeat,
+                       event.key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI));
+            return;
+        }
+        case SDL_EVENT_MOUSE_MOTION:
+            pointer(event.motion.x, event.motion.y, true);
+            input::Mouse(counts(x_remainder, event.motion.xrel), counts(y_remainder, event.motion.yrel));
+            return;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            constexpr uint32_t buttons[] = {0, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+            if (!event.button.button || event.button.button >= std::size(buttons)) return;
+            const uint32_t key = buttons[event.button.button];
+            if (event.button.down && capture(key)) return;
+            pointer(event.button.x, event.button.y, false);
+            input::PointerButton(key, event.button.down);
+            input::Key(key, event.button.down);
+            return;
+        }
+        case SDL_EVENT_MOUSE_WHEEL: {
+            const double scale = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -120 : 120;
+            const int32_t delta = counts(wheel_remainder, event.wheel.y * scale);
+            if (!delta || capture(delta > 0 ? input::kMouseWheelUp : input::kMouseWheelDown)) return;
+            input::PointerWheel(delta);
+            input::Wheel(delta);
+            return;
+        }
+    }
+}
+#else
 bool ControlsMessage(void*, uint32_t message, uintptr_t wp, intptr_t lp, intptr_t* result) {
     std::lock_guard lock(g_capture_lock);
     if (message == WM_KILLFOCUS || message == WM_DESTROY ||
@@ -318,14 +454,11 @@ bool ControlsMessage(void*, uint32_t message, uintptr_t wp, intptr_t lp, intptr_
         key = int16_t(HIWORD(wp)) > 0 ? input::kMouseWheelUp : input::kMouseWheelDown;
     }
     else return false;
-    if (key == VK_ESCAPE) { g_captured = kCaptureCancelled; g_capturing = false; }
-    else if (key == VK_BACK || key == VK_DELETE) { g_captured = kCaptureClear; g_capturing = false; }
-    else if (!key || key > input::kMouseWheelDown || key == VK_F1 || key == VK_F3 || key == VK_F10 || key == VK_LWIN || key == VK_RWIN) {
-        g_captured = kCaptureReserved;
-    } else { g_captured = key; g_capturing = false; }
+    CaptureKey(key);
     *result = message == WM_XBUTTONDOWN ? TRUE : 0;
     return true;
 }
+#endif
 
 std::string ControlsKeyName(uint32_t key) {
     switch (key) {
@@ -342,6 +475,13 @@ std::string ControlsKeyName(uint32_t key) {
         case VK_CONTROL: return "Ctrl";
         case VK_MENU: return "Alt";
     }
+#ifdef DARKWATCH_NATIVE_LINUX
+    if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) return std::string(1, char(key));
+    if (key >= 0x60 && key <= 0x69) return "Num " + std::to_string(key - 0x60);
+    if (key >= VK_F1 && key < VK_F1 + 24) return "F" + std::to_string(key - VK_F1 + 1);
+    for (const auto& binding : kKeys) if (binding.key == key) return binding.label;
+    return "Key " + std::to_string(key);
+#else
     UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
     LONG code = LONG(scan << 16);
     if ((key >= VK_PRIOR && key <= VK_DOWN) || key == VK_INSERT || key == VK_DELETE || key == VK_DIVIDE || key == VK_NUMLOCK)
@@ -352,5 +492,6 @@ std::string ControlsKeyName(uint32_t key) {
         WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, int(std::size(utf8)), nullptr, nullptr)) return utf8;
     std::snprintf(utf8, sizeof(utf8), "Key %u", key);
     return utf8;
+#endif
 }
 } // namespace darkwatch

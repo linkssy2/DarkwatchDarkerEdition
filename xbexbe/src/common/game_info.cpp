@@ -48,7 +48,9 @@ const app::GameInfo app::kGame = {
     .init = InitDirectMouse,
     .loaded = LoadFrontendAssets,
     .window = DarkwatchOnlineWindow,
+#ifndef DARKWATCH_NATIVE_LINUX
     .message = DarkwatchOnlineMessage,
+#endif
     .ui = DrawUi,
     .pad = [](int port, input::Pad& pad) { if (DarkwatchOnlinePad(port, pad)) return; if (DarkwatchVersusPad(port, pad)) return; DarkwatchGraphicsPad(port, pad); ApplyWalkInput(port, pad); DarkwatchWeaponInput(port, pad); ApplySightInput(port, pad); },
     .prepare = darkwatch::PrepareShaders,

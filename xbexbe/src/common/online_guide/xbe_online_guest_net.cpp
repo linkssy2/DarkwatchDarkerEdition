@@ -1,8 +1,16 @@
+#ifdef DARKWATCH_NATIVE_LINUX
+#include <arpa/inet.h>
+#include <cerrno>
+#include <sys/socket.h>
+#include <unistd.h>
+#include "xbe_online_linux_http.h"
+#else
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <winhttp.h>
+#endif
 #include "xbe_online_guest_net.h"
 #include "xbe_online_console.h"
 #include "xbe_online_ethernet.h"
@@ -23,6 +31,27 @@ namespace trial_guest_net {
 using namespace kernel;
 using trial_ethernet::Bytes;
 namespace {
+#ifdef DARKWATCH_NATIVE_LINUX
+using Socket=int;
+using AddressLength=socklen_t;
+constexpr Socket InvalidSocket=-1;
+constexpr int WouldBlock=EWOULDBLOCK;
+inline Socket UdpSocket(){return ::socket(AF_INET,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,IPPROTO_UDP);}
+inline int SocketError(){return errno;}
+inline void CloseSocket(Socket socket){::close(socket);}
+inline uint64_t Milliseconds(){
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+#else
+using Socket=SOCKET;
+using AddressLength=int;
+constexpr Socket InvalidSocket=INVALID_SOCKET;
+constexpr int WouldBlock=WSAEWOULDBLOCK;
+inline Socket UdpSocket(){return ::socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);}
+inline int SocketError(){return WSAGetLastError();}
+inline void CloseSocket(Socket socket){closesocket(socket);}
+inline uint64_t Milliseconds(){return GetTickCount64();}
+#endif
 constexpr size_t kQueueLimit=256,kPortLimit=64;
 struct Configuration {bool enabled=false;uint32_t ip=0;trial_peer_route::Endpoint relay;};
 const Configuration& Config(){
@@ -45,14 +74,22 @@ void Range(uint32_t address,uint32_t size){
     for(uint64_t p=address&~uint64_t(4095);p<uint64_t(address)+size;p+=4096)
         if(!mem::IsCommitted(uint32_t(p)))throw std::invalid_argument("Unmapped Ethernet guest range");
 }
+#ifndef DARKWATCH_NATIVE_LINUX
 struct Internet {
     HINTERNET handle;
     explicit Internet(HINTERNET h):handle(h){if(!h)throw std::runtime_error("Guest DNS connection failed");}
     ~Internet(){WinHttpCloseHandle(handle);}
     operator HINTERNET()const{return handle;}
 };
+#endif
 Bytes Dns(const Bytes& query){
     if(query.size()<12||query.size()>1472||(query[2]&0x80))return {};
+#ifdef DARKWATCH_NATIVE_LINUX
+    const auto response=trial_online::linux_http::Request("/api/v1/dns-query",true,
+        std::string_view(reinterpret_cast<const char*>(query.data()),query.size()),{},true);
+    if(response.status!=200){LOG_FIRST(8,"Guest DNS HTTP failure: status=%u",unsigned(response.status));return {};}
+    Bytes reply(response.body.begin(),response.body.end());
+#else
     Internet session(WinHttpOpen(L"Darkwatch/GuestDNS",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0));
     WinHttpSetTimeouts(session,2000,2000,2000,2000);
     Internet connection(WinHttpConnect(session,L"online.xb.live",INTERNET_DEFAULT_HTTPS_PORT,0));
@@ -67,6 +104,7 @@ Bytes Dns(const Bytes& query){
     }
     Bytes reply;std::array<uint8_t,512> buffer{};DWORD count=0;
     do{if(!WinHttpReadData(request,buffer.data(),DWORD(buffer.size()),&count)||reply.size()+count>1472)return {};reply.insert(reply.end(),buffer.begin(),buffer.begin()+count);}while(count);
+#endif
     if(reply.size()<12||reply[0]!=query[0]||reply[1]!=query[1]||!(reply[2]&0x80))return {};
     return reply;
 }
@@ -117,18 +155,18 @@ X86_FUNC(Pump){
     Return(ctx,0,4);
 }
 void Worker(){
-    auto& s=S();std::map<uint16_t,SOCKET> ports;uint64_t epoch=0;
+    auto& s=S();std::map<uint16_t,Socket> ports;uint64_t epoch=0;
     const char* diagnostic_option=std::getenv("DARKWATCH_SESSION_LOG");
     Diagnostics diagnostics(diagnostic_option&&std::strcmp(diagnostic_option,"1")==0);
     auto active_relay=Config().relay;uint64_t service_epoch=0;
     trial_peer_route::Relay routes(active_relay);
     std::unique_ptr<trial_nat::Transport<trial_nat::Crypto>> nat;
     bool nat_failed=false;size_t nat_peers=0,nat_direct=0;bool nat_registered=false;
-    auto close=[&]{for(auto [port,socket]:ports)closesocket(socket);ports.clear();routes.Reset();nat.reset();nat_failed=false;nat_peers=nat_direct=0;nat_registered=false;};
-    auto send=[&](SOCKET socket,trial_peer_route::Endpoint target,const Bytes& payload){
+    auto close=[&]{for(auto [port,socket]:ports)CloseSocket(socket);ports.clear();routes.Reset();nat.reset();nat_failed=false;nat_peers=nat_direct=0;nat_registered=false;};
+    auto send=[&](Socket socket,trial_peer_route::Endpoint target,const Bytes& payload){
         sockaddr_in remote{};remote.sin_family=AF_INET;remote.sin_port=htons(target.port);remote.sin_addr.s_addr=htonl(target.ip);
         const int sent=sendto(socket,reinterpret_cast<const char*>(payload.data()),int(payload.size()),0,reinterpret_cast<sockaddr*>(&remote),sizeof remote);
-        if(sent==SOCKET_ERROR){diagnostics.Error(Diagnostics::SendError,WSAGetLastError());return false;}
+        if(sent==-1){diagnostics.Error(Diagnostics::SendError,SocketError());return false;}
         diagnostics.Add(Diagnostics::UdpSent);return true;
     };
     trial_ethernet::Bridge bridge(trial_online::RuntimeConsole()->mac,Config().ip,
@@ -145,11 +183,15 @@ void Worker(){
             auto it=ports.find(datagram.source_port);
             if(it==ports.end()){
                 if(ports.size()>=kPortLimit){LOG_FIRST(4,"Guest UDP port limit reached");return;}
-                SOCKET socket=::socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);if(socket==INVALID_SOCKET){diagnostics.Error(Diagnostics::BindError,WSAGetLastError());return;}
+                Socket socket=UdpSocket();if(socket==InvalidSocket){diagnostics.Error(Diagnostics::BindError,SocketError());return;}
                 sockaddr_in local{};local.sin_family=AF_INET;local.sin_port=htons(datagram.source_port);
+#ifdef DARKWATCH_NATIVE_LINUX
+                if(::bind(socket,reinterpret_cast<sockaddr*>(&local),sizeof local)){
+#else
                 u_long nonblocking=1;
                 if(bind(socket,reinterpret_cast<sockaddr*>(&local),sizeof local)||ioctlsocket(socket,FIONBIO,&nonblocking)){
-                    const int error=WSAGetLastError();diagnostics.Error(Diagnostics::BindError,error);closesocket(socket);
+#endif
+                    const int error=SocketError();diagnostics.Error(Diagnostics::BindError,error);CloseSocket(socket);
                     LOG_FIRST(8,"Guest UDP bind failed: port=%u error=%d",unsigned(datagram.source_port),error);return;
                 }
                 it=ports.emplace(datagram.source_port,socket).first;
@@ -157,12 +199,12 @@ void Worker(){
             if(datagram.source_port==3074&&active_relay.Valid()&&!nat&&!nat_failed){
                 try{
                     // Reference advertises the routed host interface, not the virtual guest IP.
-                    SOCKET probe=::socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
-                    if(probe==INVALID_SOCKET)throw std::runtime_error("NAT interface socket failed");
+                    Socket probe=UdpSocket();
+                    if(probe==InvalidSocket)throw std::runtime_error("NAT interface socket failed");
                     sockaddr_in target{};target.sin_family=AF_INET;target.sin_port=htons(active_relay.port);target.sin_addr.s_addr=htonl(active_relay.ip);
-                    sockaddr_in local{};int size=sizeof local;
+                    sockaddr_in local{};AddressLength size=sizeof local;
                     const bool ready=connect(probe,reinterpret_cast<sockaddr*>(&target),sizeof target)==0&&getsockname(probe,reinterpret_cast<sockaddr*>(&local),&size)==0;
-                    closesocket(probe);
+                    CloseSocket(probe);
                     if(!ready)throw std::runtime_error("NAT interface lookup failed");
                     nat=std::make_unique<trial_nat::Transport<trial_nat::Crypto>>(trial_online::RuntimeConsole()->serial,
                         trial_online::RuntimeConsole()->online_key,active_relay,trial_peer_route::Endpoint{ntohl(local.sin_addr.s_addr),3074});
@@ -171,13 +213,13 @@ void Worker(){
             }
             if(datagram.source_port==3074&&nat){
                 try{
-                    if(auto direct=nat->Send({datagram.destination,datagram.destination_port},datagram.payload,GetTickCount64())){
+                    if(auto direct=nat->Send({datagram.destination,datagram.destination_port},datagram.payload,Milliseconds())){
                         if(send(it->second,direct->endpoint,direct->bytes)){diagnostics.Add(Diagnostics::DirectSent);return;}
                     }
                 }catch(const std::exception&){nat.reset();nat_failed=true;LOG_FIRST(4,"Guest NAT send failed; relay remains available");}
             }
             const auto destinations=routes.Send(datagram.source_port,{datagram.destination,datagram.destination_port},
-                datagram.payload.data(),datagram.payload.size(),GetTickCount64());
+                datagram.payload.data(),datagram.payload.size(),Milliseconds());
             for(unsigned i=0;i<destinations.count;++i){
                 const auto target=destinations.endpoints[i];
                 if(!send(it->second,target,datagram.payload))
@@ -201,7 +243,7 @@ void Worker(){
         }
         Work work;bool have=false;
         {std::lock_guard lock(s.queue_mutex);
-            if(epoch!=s.generation){close();epoch=s.generation;diagnostics.Reset(GetTickCount64());}
+            if(epoch!=s.generation){close();epoch=s.generation;diagnostics.Reset(Milliseconds());}
             if(!s.transmit.empty()){work=std::move(s.transmit.front());s.transmit.pop_front();have=work.generation==epoch;}
         }
         if(have&&!bridge.Transmit(work.frame.data(),work.frame.size())){
@@ -213,11 +255,11 @@ void Worker(){
                 unsigned(f.size()>=12&&std::equal(trial_online::RuntimeConsole()->mac.begin(),trial_online::RuntimeConsole()->mac.end(),f.begin()+6)));
         }
         for(auto [port,socket]:ports){
-            std::array<uint8_t,1473> bytes{};sockaddr_in from{};int from_size=sizeof from;
+            std::array<uint8_t,1473> bytes{};sockaddr_in from{};AddressLength from_size=sizeof from;
             const int count=recvfrom(socket,reinterpret_cast<char*>(bytes.data()),int(bytes.size()),0,reinterpret_cast<sockaddr*>(&from),&from_size);
-            if(count==SOCKET_ERROR){
-                const int error=WSAGetLastError();
-                if(error!=WSAEWOULDBLOCK)diagnostics.Error(Diagnostics::ReceiveError,error);
+            if(count==-1){
+                const int error=SocketError();
+                if(error!=WouldBlock)diagnostics.Error(Diagnostics::ReceiveError,error);
             }
             if(count>=0&&count<=1472){
                 diagnostics.Add(Diagnostics::UdpReceived);
@@ -226,22 +268,22 @@ void Worker(){
                     LOG_FIRST(8,"Guest NAT packet: bytes=%u kind=%u",unsigned(count),count>=6?unsigned(bytes[5]):0);
                     if(nat)try{
                         std::vector<trial_nat::Packet> replies;std::optional<trial_nat::Packet> game;
-                        nat->Receive({ntohl(from.sin_addr.s_addr),ntohs(from.sin_port)},Bytes(bytes.begin(),bytes.begin()+count),GetTickCount64(),replies,game);
+                        nat->Receive({ntohl(from.sin_addr.s_addr),ntohs(from.sin_port)},Bytes(bytes.begin(),bytes.begin()+count),Milliseconds(),replies,game);
                         for(const auto& reply:replies)send(socket,reply.endpoint,reply.bytes);
                         if(game)QueueReceive(bridge.Udp(game->endpoint.ip,game->endpoint.port,port,game->bytes),epoch);
                     }catch(const std::exception&){nat.reset();nat_failed=true;LOG_FIRST(4,"Guest NAT receive failed; relay remains available");}
                     continue;
                 }
-                routes.Receive(port,{ntohl(from.sin_addr.s_addr),ntohs(from.sin_port)},bytes.data(),size_t(count),GetTickCount64());
+                routes.Receive(port,{ntohl(from.sin_addr.s_addr),ntohs(from.sin_port)},bytes.data(),size_t(count),Milliseconds());
                 LOG_FIRST(24,"Guest UDP received: source_port=%u destination_port=%u bytes=%u",unsigned(ntohs(from.sin_port)),unsigned(port),unsigned(count));
                 QueueReceive(bridge.Udp(ntohl(from.sin_addr.s_addr),ntohs(from.sin_port),port,Bytes(bytes.begin(),bytes.begin()+count)),epoch);
             }
         }
         if(nat)try{
             const auto it=ports.find(3074);
-            if(it!=ports.end())for(const auto& packet:nat->Tick(GetTickCount64())){
+            if(it!=ports.end())for(const auto& packet:nat->Tick(Milliseconds())){
                 const bool sent=send(it->second,packet.endpoint,packet.bytes);
-                if(sent&&packet.bytes.size()>=6&&packet.bytes[5]==1)diagnostics.Registration(GetTickCount64());
+                if(sent&&packet.bytes.size()>=6&&packet.bytes[5]==1)diagnostics.Registration(Milliseconds());
                 LOG_FIRST(8,"Guest NAT transmission: bytes=%u kind=%u sent=%u",unsigned(packet.bytes.size()),unsigned(packet.bytes[5]),unsigned(sent));
             }
             if(nat_registered!=nat->Registered()||nat_peers!=nat->PeerCount()||nat_direct!=nat->DirectCount()){
@@ -251,7 +293,7 @@ void Worker(){
         }catch(const std::exception&){nat.reset();nat_failed=true;LOG_FIRST(4,"Guest NAT maintenance failed; relay remains available");}
         if(diagnostics.Enabled()&&(have||!ports.empty())){
             uint64_t drops;{std::lock_guard lock(s.queue_mutex);drops=s.drops;}
-            if(const char* line=diagnostics.Poll(GetTickCount64(),nat&&nat->Registered(),nat?nat->PeerCount():0,nat?nat->DirectCount():0,drops))LOGR("%s",line);
+            if(const char* line=diagnostics.Poll(Milliseconds(),nat&&nat->Registered(),nat?nat->PeerCount():0,nat?nat->DirectCount():0,drops))LOGR("%s",line);
         }
         if(!have)std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -260,7 +302,9 @@ X86_FUNC(Unused){Return(ctx,kInvalidParameter,0);}
 X86_FUNC(Initialize){
     Args a{ctx};Range(a[2],6);Range(a[3],4);auto& s=S();std::lock_guard lock(s.callback_mutex);
     if(!s.started){
+#ifndef DARKWATCH_NATIVE_LINUX
         WSADATA data{};if(WSAStartup(MAKEWORD(2,2),&data)){Return(ctx,kUnsuccessful,4);return;}
+#endif
         s.started=true;std::thread(Worker).detach();
     }
     std::memcpy(HostPtr(a[2]),trial_online::RuntimeConsole()->mac.data(),6);W32(a[3],1);Return(ctx,0,4);

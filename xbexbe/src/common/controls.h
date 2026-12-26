@@ -3,6 +3,11 @@
 #include <string>
 #include "core/input.h"
 
+#ifdef DARKWATCH_NATIVE_LINUX
+struct SDL_Window;
+union SDL_Event;
+#endif
+
 namespace darkwatch {
 struct ControlsSettings {
     input::PcBindings bindings;
@@ -44,5 +49,9 @@ void ControlsCancelCapture();
 bool ControlsCapturing();
 uint32_t ControlsTakeCapture(); // 0 pending, a virtual key/kMouseWheel, or a kCapture result.
 std::string ControlsKeyName(uint32_t key);
+#ifdef DARKWATCH_NATIVE_LINUX
+void ControlsEvent(SDL_Window* window, const SDL_Event& event);
+#else
 bool ControlsMessage(void* window, uint32_t message, uintptr_t wp, intptr_t lp, intptr_t* result);
+#endif
 } // namespace darkwatch

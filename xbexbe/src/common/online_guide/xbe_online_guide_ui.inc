@@ -5,8 +5,12 @@
 #include "xbe_online_account_disk.h"
 #include "xbe_online_restart.h"
 #endif
+#ifdef DARKWATCH_NATIVE_LINUX
+#include "xbe_online_linux_http.h"
+#else
 #include <winhttp.h>
 #include <shellapi.h>
+#endif
 #include <condition_variable>
 #include <thread>
 namespace trial_online {
@@ -51,6 +55,7 @@ inline void CancelStagedAccount(const std::string& staged){
         throw Failure(0,"Setup cancelled; could not remove the protected restart session.");
 }
 #endif
+#ifndef DARKWATCH_NATIVE_LINUX
 struct Internet {
     HINTERNET handle=nullptr;
     explicit Internet(HINTERNET h):handle(h){if(!h)throw Failure(0,"Cannot connect to XB Online.");}
@@ -58,6 +63,7 @@ struct Internet {
     Internet(const Internet&)=delete;
     operator HINTERNET()const{return handle;}
 };
+#endif
 inline Json Http(const char* method,const std::string& path,const Json& body,const std::string& token){
     bool native=false;
 #ifdef DARKWATCH_PRIVATE_ONLINE
@@ -66,6 +72,15 @@ inline Json Http(const char* method,const std::string& path,const Json& body,con
 #endif
     const bool achievements=path.rfind("/api/profile/",0)==0&&path.size()>26&&path.ends_with("/achievements")&&std::strcmp(method,"GET")==0;
     if((!native&&!achievements&&path.rfind("/api/xbl/",0)!=0)||path.find_first_of("\r\n")!=std::string::npos||path.find('\0')!=std::string::npos||(!token.empty()&&!HeaderToken(token)))throw Failure(0,"Invalid online request.");
+#ifdef DARKWATCH_NATIVE_LINUX
+    const bool post=std::strcmp(method,"POST")==0;
+    if(!post&&std::strcmp(method,"GET")!=0)throw Failure(0,"Invalid online request.");
+    linux_http::Response response{};
+    try{response=linux_http::Request(path,post,post?body.dump():std::string{},token);}
+    catch(const std::exception&){throw Failure(0,"Connection failed. Retry when online. A sent message may already have arrived.");}
+    const auto status=response.status;
+    const auto& text=response.body;
+#else
     Internet session(WinHttpOpen(L"DarkwatchDarkerEdition/0.8.3",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0));
     WinHttpSetTimeouts(session,3000,3000,5000,5000);
     Internet connection(WinHttpConnect(session,native?L"online.xb.live":L"xb.live",INTERNET_DEFAULT_HTTPS_PORT,0));
@@ -79,9 +94,11 @@ inline Json Http(const char* method,const std::string& path,const Json& body,con
     if(!WinHttpSendRequest(request,headers.c_str(),DWORD(headers.size()),payload.empty()?nullptr:const_cast<char*>(payload.data()),DWORD(payload.size()),DWORD(payload.size()),0)||!WinHttpReceiveResponse(request,nullptr))throw Failure(0,"Connection failed. Retry when online. A sent message may already have arrived.");
     DWORD status=0,size=sizeof status;
     if(!WinHttpQueryHeaders(request,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&size,WINHTTP_NO_HEADER_INDEX))throw Failure(0,"Cannot read server status.");
+#endif
     if(status<200||status>=300){
         throw Failure(status,status==429?"XB Online is busy. Wait before retrying.":status==403?"XB Online declined this action. Check your account or friendship on xb.live.":"XB Online request failed. Please retry.");
     }
+#ifndef DARKWATCH_NATIVE_LINUX
     std::string text;char buffer[4096];DWORD read=0;
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
     do{
@@ -89,6 +106,7 @@ inline Json Http(const char* method,const std::string& path,const Json& body,con
         if(text.size()+read>256*1024)throw Failure(0,"Server response is too large.");
         text.append(buffer,read);
     }while(read);
+#endif
     if(text.empty())return Json::object();
     auto result=Json::parse(text,nullptr,false);
     if(!result.is_object())throw Failure(0,"Invalid server response.");

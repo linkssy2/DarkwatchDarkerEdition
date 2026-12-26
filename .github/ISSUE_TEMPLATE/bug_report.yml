@@ -20,7 +20,8 @@ body:
       label: Platform
       options:
         - Windows
-        - Linux desktop / Proton
+        - Native Linux
+        - Linux / Proton (0.9.0 or earlier)
         - Steam Deck / SteamOS
         - Other
     validations:
@@ -29,8 +30,8 @@ body:
     id: system
     attributes:
       label: System details
-      description: If known, include your OS version, GPU, and Proton version on Linux or Steam Deck.
-      placeholder: e.g. Windows 11, RTX 4070; or SteamOS, Proton Experimental
+      description: Include your OS version, GPU and driver. On Linux, specify native or a legacy Proton install.
+      placeholder: e.g. Windows 11, RTX 4070 or SteamOS, native AppImage
   - type: dropdown
     id: installation
     attributes:

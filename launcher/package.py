@@ -16,7 +16,7 @@ REFERENCE = REPO.parent / 'Urban Chaos Riot Response Recompiled'
 PYTHON = REFERENCE / '.tools/python'
 VS = Path('C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools')
 CRT = VS / 'VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT'
-VERSION = '0.9.0'
+VERSION = '0.9.1'
 RELEASE_PROFILE = {'name': 'release-candidate', 'diagnostics': False, 'strict_assets': True}
 PRIVATE_PROFILE = {'name': 'private-online-test', 'diagnostics': True, 'strict_assets': True}
 LAUNCHER = 'Darkwatch Darker Edition.exe'
@@ -47,9 +47,11 @@ Successful installs and updates remove superseded version folders. Unique older
 saves, settings, add-ons and unknown files are kept under GameData/preserved-user-data.
 Failed or cancelled installations keep the previous working version.
 
-Darkwatch: Darker Edition - 0.9.0
+Darkwatch: Darker Edition - 0.9.1
 
 Community credits
+@Xarishark contributed RecompLauncher XISO support and metadata (PR #80).
+Beat suggested smoother Russian lettering and offline translation installation.
 @Alcostrider suggested #71-76 and shared five patches for aiming, jump-cancel
 look, Coyote controls and hit markers. The patch headers credit Claude.
 @shadowcla02 suggested field of view in degrees (#77).
@@ -65,9 +67,9 @@ Quiver 3.5.1's updater was tested with this package layout and preserves saves.
 RecompLauncher manages its own installation separately; expanded characters are
 an optional fresh-install choice. Its settings and save backups use its data
 folder. Its managed mode disables our self-updater; standalone updates remain
-available in this new launcher. Linux/Proton remains experimental.
+available in this Windows launcher.
 
-Matching Windows and experimental Linux/Proton packages. Co-op remains BETA.
+Linux now uses a native Vulkan build. Co-op remains BETA.
 Open Cheats from the main menu or pause a solo, Gunslinger or local co-op game.
 Changes apply to both local players. Disable All turns off every switch.
 Switches reset on exit. Weapons and progress may remain in saved games.
@@ -222,9 +224,8 @@ Windows tests cover the reported fixes in selected gameplay scenes. Full
 campaign progression and every character/weapon/device combination have not
 been exhaustively verified. Shader preparation covers the known catalogue;
 unseen shaders, driver work and ordinary loading can still cause pauses.
-Community Steam Deck and Linux testing informed this update; current Windows
-checks do not establish fresh live Linux verification. The Linux/Proton package
-remains experimental. No physical PS4/Switch retest was performed.
+Community Steam Deck and Linux testing informed this update. No physical
+PS4 or Switch controller retest was performed.
 Thanks to @brandonsoto (https://github.com/brandonsoto) for Steam Deck and live
 Linux testing and feedback.
 Original game content and branding belong to their owners.
@@ -239,6 +240,8 @@ The optional text is included; no additional disc is needed beyond your Xbox
 installation. Your English and Spanish choices remain available.
 For Russian text and subtitles, use Manage > Download and Install Russian.
 The launcher downloads the separate translation ZIP from GitHub and verifies it.
+For offline installation select the official ZIP or its language_text.bin
+with the Russian file button. You do not need to edit the game folders.
 Select Русский in Game Language. You can play offline after installation.
 Voices stay in English. No PS2 disc is needed.
 See licenses/ for dependency notices and artwork sources.
@@ -584,7 +587,7 @@ def assemble(output, private_online=False):
     files = {name: sha(output / name) for name in set(plan) | set(GENERATED)}
     audit(output, files, disc_hashes(output))
     if private_online:
-        note = ('0.9.0 ONLINE CO-OP TEST CANDIDATE - NOT A PUBLIC RELEASE\n\n'
+        note = ('0.9.1 ONLINE CO-OP TEST CANDIDATE - NOT A PUBLIC RELEASE\n\n'
                 'ONLINE PLAY IS EARLY / EXPERIMENTAL AND STILL HAS KNOWN ISSUES.\n'
                 'Expect bugs and synchronization problems; online campaign play is not yet reliable.\n\n'
                 'Online setup is integrated into Multiplayer > Online Co-op or Online Multiplayer.\n'

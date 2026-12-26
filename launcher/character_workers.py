@@ -135,6 +135,9 @@ def pool(workers, *, initializer=None, initargs=(), stopped=None):
     # Keep resource bytes out of bulk serialization and verify after reconstruction.
     if os.name == 'nt':
         multiprocessing.set_executable(str(Path(sys._base_executable).with_name('python.exe')))
+    elif hasattr(os, 'sched_getaffinity'):
+        # Linux launchers may restrict the CPU set while cpu_count() still reports the entire host.
+        workers = min(workers, len(os.sched_getaffinity(0)))
     with tempfile.TemporaryDirectory(prefix='darkwatch-preparation-') as folder:
         reference = _write(initargs, folder) if initializer is not None else None
         with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context('spawn'),

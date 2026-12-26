@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "release": "0.9.0",
+  "release": "0.9.1",
   "scope": "Native source revisions retained from 0.1. SDK FetchContent uses these tags; compare resolved commits after first configuration.",
   "native": [
     {
@@ -50,5 +50,19 @@
     "msvc_redist": "14.44.35112 x64",
     "dotnet_framework": "4.8",
     "provisioning": "Local generic dependencies; see docs/BUILDING.md"
+  },
+  "linux": {
+    "dependencies": {
+      "TGP482/Xbox-XBERecomp": "40e9c35451305f09ca9d86f677e4b9c2c37ff26b",
+      "digitalpigskin/XboxXBERecomp": "9b77d24ce19b9330f73f33dd2c89f48d7f465244",
+      "hukkin/tomli": "73c3d102eb81fe0d2b87f905df4f740f8878d8da",
+      "libsdl-org/SDL": "fa2c02bb6e21974a89ea9824bc53c9932abe5f9c",
+      "marzer/tomlplusplus": "30172438cee64926dc41fdd9c11fb3ba5b2ba9de",
+      "ocornut/imgui": "f5befd2d29e66809cd1110a152e375a7f1981f06",
+      "KhronosGroup/glslang": "168d452a4f460d24b588fed08477a81c44ee27a1",
+      "nothings/stb": "21866938dc8288aec83f31bb02e655a0d3847cd7"
+    },
+    "patch": "patches/xbexbe-linux.patch",
+    "appimage_runtime": "fedfad51acc2860b2916a1eef32ba4a500ff31ef"
   }
 }

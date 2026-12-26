@@ -1,0 +1,128 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "linkssy2/DarkwatchDarkerEdition",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Original Xbox Darkwatch disc image or extracted game folder",
+      "role": "game",
+      "formats": [{"type": "file", "extensions": ["iso", "xiso"]}, {"type": "folder"}]
+    },
+    {
+      "id": "hd_textures",
+      "label": "HD gameplay textures (optional)",
+      "role": "dlc",
+      "optional": true,
+      "help": "Select the .zip or the first .zip.001 file. Keep all parts together in the same folder.",
+      "formats": [{"type": "file", "extensions": ["001", "zip"]}]
+    }
+  ],
+  "start": {
+    "program": ["Darkwatch-Linux-x64.AppImage", "Darkwatch.sh"],
+    "args": ["--play"],
+    "opens": "game"
+  },
+  "prepare": {
+    "program": ["Darkwatch-Linux-x64.AppImage", "Darkwatch.sh"],
+    "args": ["--prepare", "--game={input:game}", "--install-hd-textures={input:hd_textures}"],
+    "label": "Prepare Darkwatch from your Xbox copy",
+    "done": [
+      "{data}/GameData/versions/00000000000000000000000000000066/native-linux-ready.json",
+      "{data}/GameData/versions/00000000000000000000000000000066/assets/default.xbe"
+    ],
+    "keeps_copy": true,
+    "options": [
+      {
+        "id": "enhanced_characters",
+        "label": "Expanded characters, enhanced models and animations",
+        "note": "Fresh installations only. Leave off for the original characters and animations.",
+        "args": ["--enhanced"],
+        "default": false
+      }
+    ]
+  },
+  "saves": [
+    "{data}/GameData/versions/00000000000000000000000000000066/hdd",
+    "{data}/GameData/versions/00000000000000000000000000000066/darkwatch_xbe_settings.toml"
+  ],
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [
+        {
+          "path": "{data}/GameData/versions/00000000000000000000000000000066/darkwatch_xbe_settings.toml"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Graphics",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vsync": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vsync": "false"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hd_hud",
+      "label": "HD HUD",
+      "group": "Graphics",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "hd_ui": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "hd_ui": "false"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fps",
+      "label": "Frame limit",
+      "group": "Graphics",
+      "choices": [
+        {
+          "label": "30 FPS",
+          "set": {
+            "fps_cap": "30"
+          }
+        },
+        {
+          "label": "60 FPS",
+          "set": {
+            "fps_cap": "60"
+          }
+        },
+        {
+          "label": "120 FPS",
+          "set": {
+            "fps_cap": "120"
+          }
+        }
+      ]
+    }
+  ],
+  "folders": {
+    "game": [{"path": "{data}/GameData/versions/00000000000000000000000000000066/assets"}]
+  }
+}

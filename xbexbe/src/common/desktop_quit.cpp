@@ -1,6 +1,10 @@
+#ifdef DARKWATCH_NATIVE_LINUX
+#include <SDL3/SDL.h>
+#else
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
 #include <cstring>
 #include "desktop_quit.h"
 #include "native_menu.h"
@@ -155,8 +159,14 @@ bool ConfirmDesktopQuit(uint8_t* base, uint32_t owner) {
         !base[added.row + 0x54] || !base[added.row + 0x2F]) return false;
     // Revalidate the owner on the guest thread before using the existing shutdown path.
     if (!added.posted) {
+#ifdef DARKWATCH_NATIVE_LINUX
+        SDL_Event event{};
+        event.type = SDL_EVENT_QUIT;
+        added.posted = app::Window() && SDL_PushEvent(&event);
+#else
         const auto window = static_cast<HWND>(app::Window());
         added.posted = window && PostMessageW(window, WM_CLOSE, 0, 0);
+#endif
     }
     return added.posted;
 }

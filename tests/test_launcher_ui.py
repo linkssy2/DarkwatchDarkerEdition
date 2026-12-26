@@ -137,10 +137,13 @@ class ProtocolFixture {
             Console.WriteLine("{\"event\":\"result\",\"message\":\"Spanish fixture installed\",\"installed\":true,\"ready\":true,\"spanish_installed\":true,\"language\":\"en\"}");
             return 0;
         }
-        if(mode=="russian-offline"||mode=="russian-install"||mode=="language-ru") {
+        if(mode=="russian-offline"||mode=="russian-install"||mode=="russian-file"||mode=="language-ru") {
             bool selecting=mode=="language-ru";
             int at=Array.IndexOf(args,selecting?"--set-language":"--install-russian");
-            if(at<0||token==null||Array.IndexOf(args,"--russian-archive")>=0||(selecting&&(at+1>=args.Length||args[at+1]!="ru"))) return 26;
+            if(at<0||token==null||(selecting&&(at+1>=args.Length||args[at+1]!="ru"))) return 26;
+            if(mode=="russian-file") {
+                if(at+2>=args.Length||args[at+1]!="--russian-archive"||args[at+2]!=@"C:\Downloads\Русский текст\language_text.bin") return 26;
+            } else if(Array.IndexOf(args,"--russian-archive")>=0) return 26;
             if(mode=="russian-offline") {
                 Console.WriteLine("{\"event\":\"progress\",\"message\":\"Downloading the Russian translation...\",\"percent\":5}");
                 Console.WriteLine("{\"event\":\"error\",\"message\":\"Could not download the Russian translation. Check your connection and try again.\",\"installed\":true,\"ready\":true}");
@@ -326,7 +329,7 @@ class LauncherUiHarness {
         Check(Element<Button>(l,"ImportButton").IsEnabled,"Fresh import disabled");
         Check(Visible(l,"ImportButton")&&!Visible(l,"HomeExistingButton")&&(string)Element<Button>(l,"ImportButton").Content=="SELECT GAME","Fresh home lacks a simple source chooser");
         Check(!Visible(l,"ManagePanel")&&!Visible(l,"PlayButton"),"Fresh home contains management or Play actions");
-        foreach(string name in new[]{"PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","RussianButton"})
+        foreach(string name in new[]{"PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","RussianButton","RussianFileButton"})
             Check(!Element<Button>(l,name).IsEnabled,"Fresh "+name+" enabled");
         Check(!Element<ComboBox>(l,"LanguageChoice").IsEnabled&&!Element<ComboBoxItem>(l,"SpanishChoice").IsEnabled,"Fresh language controls enabled");
         Check(!Element<ComboBoxItem>(l,"PortugueseChoice").IsEnabled,"Fresh Portuguese choice enabled");
@@ -432,7 +435,7 @@ class LauncherUiHarness {
         var l=new Launcher(true);
         Check(Visible(l,"HomePanel")&&!Visible(l,"ManagePanel"),"Fresh launcher does not open home");
         Manage(l);
-        foreach(string name in new[]{"RepairIsoButton","ExistingInstallButton","VerifyButton","FolderButton","TextureButton","LanguageChoice","SpanishButton","PortugueseButton","RussianButton","CheckUpdatesButton","DiagnosticsButton","LogsButton"})
+        foreach(string name in new[]{"RepairIsoButton","ExistingInstallButton","VerifyButton","FolderButton","TextureButton","LanguageChoice","SpanishButton","PortugueseButton","RussianButton","RussianFileButton","CheckUpdatesButton","DiagnosticsButton","LogsButton"})
             Check(Visible(l,name),"Management control is unreachable: "+name);
         Check(!Visible(l,"ImportButton")&&!Visible(l,"PlayButton")&&!Visible(l,"HomeExistingButton"),"Manage retains home actions");
         Click(l,"BackButton");
@@ -702,6 +705,7 @@ class LauncherUiHarness {
         Check((bool)Field(l,"manageOpen")&&Visible(l,"ManagePanel"),"Language change left Manage");
         Check(((string)Element<Button>(l,"SpanishButton").Content).Contains("IDIOMA DE PS2"),"Spanish disc-language action missing");
         Check(((string)Element<Button>(l,"RussianButton").Content).Contains("DESCARGAR"),"Russian download label missing in Spanish");
+        Check(((string)Element<Button>(l,"RussianFileButton").Content).Contains("ARCHIVO"),"Russian file label missing in Spanish");
         foreach(var example in new[]{
             new[]{"Preparing shaders — 12 of 4440","Preparando shaders — 12 de 4440"},
             new[]{"Downloading the Russian translation...","Descargando la traducción al ruso…"},
@@ -742,6 +746,8 @@ class LauncherUiHarness {
         Manage(l);
         var choice=Element<ComboBox>(l,"LanguageChoice");
         var download=Element<Button>(l,"RussianButton");
+        var local=Element<Button>(l,"RussianFileButton");
+        Check(Visible(l,"RussianFileButton")&&local.IsEnabled&&((string)local.ToolTip).Contains("language_text.bin"),"Russian file import missing");
         Check(Visible(l,"RussianButton")&&download.IsEnabled,"Cannot install Russian");
         Check((string)download.Content=="DOWNLOAD AND INSTALL RUSSIAN"&&((string)download.ToolTip).Contains("GitHub"),"Russian download is not disclosed");
         Check(!Element<ComboBoxItem>(l,"RussianChoice").IsEnabled,"Missing Russian is enabled");
@@ -753,6 +759,11 @@ class LauncherUiHarness {
         Pump(()=>!(bool)Field(l,"busy"));Idle(l);
         Check(download.IsEnabled&&choice.SelectedIndex==0&&!Element<ComboBoxItem>(l,"RussianChoice").IsEnabled,"Offline download changed language availability or blocked retry");
         Check(Element<TextBlock>(l,"StatusText").Text.Contains("Check your connection"),"Download failure hidden");
+        Environment.SetEnvironmentVariable("DARKWATCH_UI_FIXTURE_MODE","russian-file");
+        var import=(Task)Call(l,"Run","--install-russian",@"C:\Downloads\Русский текст\language_text.bin");
+        Check(!local.IsEnabled&&Element<TextBlock>(l,"StatusText").Text.Contains("translation file"),"File import appears to download");
+        Finish(import);Idle(l);
+        Check(local.IsEnabled&&choice.SelectedIndex==0&&Element<ComboBoxItem>(l,"RussianChoice").IsEnabled,"File import did not preserve selection");
         Environment.SetEnvironmentVariable("DARKWATCH_UI_FIXTURE_MODE","russian-install");
         Click(l,"RussianButton");Pump(()=>!(bool)Field(l,"busy"));Idle(l);
         Check(choice.SelectedIndex==0&&Element<ComboBoxItem>(l,"RussianChoice").IsEnabled,"Russian install did not preserve selection");
@@ -863,7 +874,7 @@ class LauncherUiHarness {
             l.RenderPreview(path,state);
             Check(!l.Window.IsVisible,"Preview showed a desktop window");
             PeerSizes(l);
-            foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","RussianButton","ExistingInstallButton","RepairIsoButton","CancelButton","ReleaseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","ImportFilesButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
+            foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","RussianButton","RussianFileButton","ExistingInstallButton","RepairIsoButton","CancelButton","ReleaseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","ImportFilesButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
                 var button=Element<Button>(l,name);
                 if(!Visible(button)||button.RenderSize.Width==0)continue;
                 var bounds=ReachableBounds(l,button,root);
@@ -916,7 +927,7 @@ class LauncherUiHarness {
                 content.Arrange(new Rect(0,0,l.Window.Width,l.Window.Height));content.UpdateLayout();
                 PeerSizes(l);
                 var active=new List<Rect>();var scrolled=new List<Rect>();
-                foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","RussianButton","ExistingInstallButton","RepairIsoButton","ReleaseButton","CloseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","ImportFilesButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
+                foreach(string name in new[]{"ImportButton","PlayButton","VerifyButton","FolderButton","TextureButton","SpanishButton","PortugueseButton","RussianButton","RussianFileButton","ExistingInstallButton","RepairIsoButton","ReleaseButton","CloseButton","ManageButton","BackButton","HomeExistingButton","CheckUpdatesButton","UseIsoButton","ExtractIsoButton","ImportFilesButton","SourceBackButton","DiagnosticsButton","LogsButton"}) {
                     var button=Element<Button>(l,name);
                     if(!Visible(button))continue;
                     Check(button.RenderSize.Width>0&&button.RenderSize.Height>0,"Visible control has no layout: "+name);

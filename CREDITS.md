@@ -1,5 +1,9 @@
 # Credits
 
+- **digitalpigskin** contributed the portable Vulkan and SPIR-V runtime used for native Linux.
+- **Beat** suggested improving Cyrillic smoothing and installing Russian translations from local files.
+- [**Xarishark**](https://github.com/Xarishark) contributed Windows RecompLauncher disc checks, XISO support and launch details in [PR #80](https://github.com/linkssy2/DarkwatchDarkerEdition/pull/80).
+
 - **NeroNight** reported the disappearing Showdown Animatic after a Deadeye clear.
 - **TGP482 and Joshhhuaaa** contributed the upstream XboxXBERecomp improvements
   selected for this release.

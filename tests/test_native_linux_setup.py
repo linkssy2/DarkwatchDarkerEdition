@@ -1,0 +1,310 @@
+"""Native ISO intake and launch contracts. No game process is started."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "launcher"), str(ROOT / "third_party/tomli-linux/src")]
+from native_linux import native_setup as setup, payload
+
+
+class NativeSetupTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="native setup ")
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+        self.root = self.base / "Managed data" / setup.MANAGED
+        self.root.mkdir(parents=True)
+        self.image = self.base / "Disc image.iso"
+        self.blob = b"synthetic test payload"
+        self.files = [dict(path="default.xbe", size=len(self.blob), sha256=hashlib.sha256(self.blob).hexdigest())]
+        self.disc()
+
+    def disc(self, offset=0, data=None, name=b"DEFAULT.XBE"):
+        sector = setup.intake.SECTOR_SIZE
+        descriptor = bytearray(sector)
+        descriptor[:20] = descriptor[-20:] = setup.intake.MAGIC
+        struct.pack_into("<II", descriptor, 20, 40, 14 + len(name))
+        with self.image.open("wb") as stream:
+            stream.seek(offset + 0x10000)
+            stream.write(descriptor)
+            stream.seek(offset + 40 * sector)
+            stream.write(struct.pack("<HHIIBB", 0, 0, 41, len(self.blob), 32, len(name)) + name)
+            stream.seek(offset + 41 * sector)
+            stream.write(self.blob if data is None else data)
+
+    def prepare(self, image=None):
+        with contextlib.redirect_stdout(io.StringIO()) as progress, patch.object(setup.content_profile, "prepare"), \
+                patch.object(setup, "prepare_artwork", lambda assets, stage, profile:
+                             (stage / setup.HD_UI).write_bytes(b"test artwork")):
+            setup.prepare(self.root, self.files, image, "original")
+        return progress.getvalue()
+
+    def test_prepare_again_without_source_preserves_saves_and_launches_in_data_directory(self):
+        save = self.root / "hdd/E/UDATA/43430016/save.bin"
+        save.parent.mkdir(parents=True)
+        save.write_bytes(b"save")
+        settings = self.root / "darkwatch_xbe_settings.toml"
+        settings.write_bytes(b"vsync = true")
+        self.assertIn("progress 1 Ready", self.prepare(self.image))
+        self.assertEqual((self.root / "assets/default.xbe").read_bytes(), self.blob)
+        self.image.unlink()
+        self.assertIn("progress 1 Already built", self.prepare())
+        self.assertEqual(save.read_bytes(), b"save")
+        self.assertEqual(settings.read_bytes(), b"vsync = true")
+        with patch.object(os, "chdir") as chdir, patch.object(os, "execv") as launch:
+            setup.play(self.root, self.files, ["--option", "a b"], "original")
+        game = setup.SUPPORT.parent / "game/darkwatch_xbe"
+        chdir.assert_called_once_with(self.root)
+        launch.assert_called_once_with(game, [str(game), "--option", "a b"])
+
+    def test_bad_iso_fails_before_replacing_any_data_and_retry_preserves_prior_assets(self):
+        old = self.root / "assets/previous"
+        old.parent.mkdir()
+        old.write_bytes(b"important")
+        marker = self.root / setup.READY
+        marker.write_bytes(b"stale")
+        for bad in (dict(data=b"x" * len(self.blob)), dict(data=b"x"), dict(name=b"../bad")):
+            self.disc(**bad)
+            with self.assertRaises(setup.WrongInput):
+                self.prepare(self.image)
+            self.assertEqual(old.read_bytes(), b"important")
+            self.assertFalse(marker.exists())
+            self.assertFalse(list(self.root.glob(".setup-*")))
+        self.disc()
+        self.prepare(self.image)
+        self.assertEqual(next(self.root.glob("preserved-*/assets/previous")).read_bytes(), b"important")
+
+    def test_failed_repair_keeps_the_installed_character_choice(self):
+        self.prepare(self.image)
+        with patch.object(setup, "prepare_artwork", side_effect=ValueError("repair failed")), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, "repair failed"):
+            setup.prepare(self.root, self.files, None, "original")
+        self.assertFalse((self.root / setup.READY).exists())
+        self.assertEqual(setup.installed_profile(self.root, True), "original")
+        self.assertIn("Already built", self.prepare())
+
+    def test_changed_content_and_failed_conversion_refuse_play(self):
+        with patch.object(setup.content_profile, "prepare", side_effect=ValueError("conversion")), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, "conversion"):
+            setup.prepare(self.root, self.files, self.image, "original")
+        self.assertFalse((self.root / setup.READY).exists())
+        self.prepare(self.image)
+        path = self.root / "assets/default.xbe"
+        path.chmod(0o600)
+        path.write_bytes(b"x" * len(self.blob))
+        with patch.object(os, "execv") as launch, self.assertRaisesRegex(ValueError, "setup again"):
+            setup.play(self.root, self.files, [], "original")
+        launch.assert_not_called()
+        with self.assertRaises(setup.WrongInput):
+            self.prepare()
+
+    def test_artwork_failure_preserves_the_old_game(self):
+        old = self.root / "assets/previous"
+        old.parent.mkdir()
+        old.write_bytes(b"keep")
+        with patch.object(setup.content_profile, "prepare"), contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "bad PNG")), \
+                self.assertRaisesRegex(ValueError, "bad PNG"):
+            setup.prepare(self.root, self.files, self.image, "original")
+        self.assertEqual(old.read_bytes(), b"keep")
+        self.assertFalse((self.root / setup.READY).exists())
+
+    def test_extracted_game_folder_accepts_mixed_case_and_ignores_unrelated_files(self):
+        folder = self.base / "Original Xbox"
+        folder.mkdir()
+        (folder / "DEFAULT.XBE").write_bytes(self.blob)
+        (folder / "ignore").write_bytes(b"unrelated")
+        self.prepare(folder)
+        self.assertEqual([path.name for path in (self.root / "assets").iterdir()], ["default.xbe"])
+        self.assertEqual((self.root / "assets/default.xbe").read_bytes(), self.blob)
+        self.assertEqual((folder / "DEFAULT.XBE").read_bytes(), self.blob)
+        (folder / "DEFAULT.XBE").write_bytes(b"")
+        with self.assertRaises(setup.WrongInput):
+            setup.extract(folder, self.base / "check", self.files)
+
+    def test_failed_readback_cannot_mark_an_install_ready(self):
+        def corrupt(assets, *args, **kwargs):
+            (assets / "default.xbe").write_bytes(b"x" * len(self.blob))
+        with patch.object(setup.content_profile, "prepare", corrupt), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(ValueError, "Prepared file verification failed"):
+            setup.prepare(self.root, self.files, self.image, "original")
+        self.assertFalse((self.root / setup.READY).exists())
+
+    def test_optional_gameplay_pack_reports_the_right_input(self):
+        texture = b"DWGAME02" + struct.pack("<4IQ", 1, 1, 1, 4, 1) + b"RGBA12345678"
+        name = "gameplay-hd/example.dwt"
+        catalog = json.dumps(dict(schema_version=1, kind="darkwatch-gameplay-hd", version="1",
+                                  texture_catalog_sha256="1" * 64, files=[dict(path=name, size=len(texture),
+                                  sha256=hashlib.sha256(texture).hexdigest())]))
+        (self.base / "gameplay-hd-catalog.json").write_text(catalog)
+        archive = self.base / "textures.zip"
+        with patch.object(setup, "SUPPORT", self.base), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(setup.WrongInput) as raised:
+                setup.prepare_textures(self.root, archive)
+            self.assertEqual(raised.exception.field, "hd_textures")
+            with zipfile.ZipFile(archive, "w") as output:
+                output.writestr("pack.json", catalog)
+                output.writestr(name, texture)
+            setup.prepare_textures(self.root, archive)
+            archive.unlink()
+            setup.prepare_textures(self.root, archive)
+            self.assertEqual((self.root / name).read_bytes(), texture)
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), "tomllib")
+    def test_hd_artwork_matches_windows_manifest(self):
+        import package
+        self.assertEqual({name.replace("support/", "payload/"): path for name, path in payload.sources().items()
+                          if name.startswith("support/hd_ui/")}, package.hd_sources())
+
+    def test_manifest_and_existing_profile(self):
+        sources = payload.sources()
+        self.assertTrue(all(path.is_file() for path in sources.values()))
+        manifest = json.loads(sources["recomplauncher.json"].read_text())
+        self.assertEqual(manifest["start"]["program"], manifest["prepare"]["program"])
+        self.assertEqual(manifest["start"]["opens"], "game")
+        self.assertIn("--game={input:game}", manifest["prepare"]["args"])
+        self.assertIn({"type": "folder"}, manifest["inputs"][0]["formats"])
+        self.assertIn("--install-hd-textures={input:hd_textures}", manifest["prepare"]["args"])
+        self.assertTrue(manifest["inputs"][1]["optional"])
+        self.assertFalse(manifest["prepare"]["options"][0]["default"])
+        self.assertTrue(manifest["prepare"]["keeps_copy"])
+        self.assertIn("{data}/" + setup.MANAGED + "/" + setup.READY, manifest["prepare"]["done"])
+        windows = json.loads((ROOT / "launcher/recomplauncher.json").read_text())
+        for key in ("saves", "config", "settings"):
+            self.assertEqual(manifest[key], windows[key])
+        (self.root / "install.json").write_text('{"content_profile":"enhanced"}')
+        self.assertEqual(setup.installed_profile(self.root, False), "enhanced")
+        with patch.dict(os.environ, {"RECOMPLAUNCHER": "1", "RECOMPLAUNCHER_DATA": "relative"}):
+            with self.assertRaisesRegex(ValueError, "absolute"):
+                setup.data_directory()
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.base)}, clear=True):
+            self.assertEqual(setup.data_directory(), self.base / "darkwatch-darker-edition")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux filesystem and launcher")
+    def test_full_disc_and_symlink_refusal(self):
+        self.disc(0x18300000)
+        self.prepare(self.image)
+        outside = self.base / "outside"
+        outside.write_bytes(b"sensitive")
+        marker = self.root / setup.READY
+        marker.unlink()
+        marker.symlink_to(outside)
+        with self.assertRaises(setup.intake.IntakeError):
+            self.prepare()
+        self.assertEqual(outside.read_bytes(), b"sensitive")
+
+    @unittest.skipUnless(sys.platform == "linux", "Native launcher and flock")
+    def test_desktop_uses_native_setup_and_managed_install_skips_it(self):
+        support = self.base / "support"
+        support.mkdir()
+        shutil.copyfile(ROOT / "launcher/supported-disc.json", support / "supported-disc.json")
+        worker = patch.object(setup, "SUPPORT", support)
+        worker.start()
+        self.addCleanup(worker.stop)
+        with patch.object(os, "execv", side_effect=SystemExit) as execute, \
+                patch.dict(os.environ, {"XDG_DATA_HOME": str(self.base)}, clear=True), \
+                self.assertRaises(SystemExit):
+            setup.main([])
+        launcher = setup.SUPPORT.parent / "game/darkwatch_launcher"
+        execute.assert_called_once_with(launcher, [str(launcher), str(setup.SUPPORT.parent), "new", "original"])
+        with patch.object(setup, "play") as play, patch.dict(os.environ, {
+                "RECOMPLAUNCHER": "1", "RECOMPLAUNCHER_DATA": str(self.base / "Managed data")}):
+            self.assertEqual(setup.main([]), 0)
+            self.assertEqual(play.call_args.args[0], self.root)
+
+    @unittest.skipUnless(sys.platform == "linux", "Native launcher and flock")
+    def test_russian_offline_files_and_download_share_the_verified_install(self):
+        import language_pack
+        import release_download
+        self.prepare(self.image)
+        (self.base / "supported-disc.json").write_text(json.dumps({"files": self.files}))
+        catalog = ROOT / "launcher/russian-catalog.json"
+        shutil.copyfile(catalog, self.base / catalog.name)
+        archive = self.base / "Русский перевод.zip"
+        shutil.copyfile(ROOT / "launcher/russian-text.zip", archive)
+        loose = self.base / "language_text.bin"
+        with zipfile.ZipFile(archive) as bundle:
+            expected = bundle.read(loose.name)
+        loose.write_bytes(expected)
+        installed = self.root / "language/ru" / loose.name
+        with patch.object(setup, "SUPPORT", self.base), patch.dict(os.environ, {
+                "RECOMPLAUNCHER_DATA": str(self.base / "Managed data")}), \
+                patch.object(release_download, "download") as download, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            for options in (["--install-russian", str(archive)], ["--install-russian=" + str(loose)]):
+                installed.unlink(missing_ok=True)
+                self.assertEqual(setup.main(options), 0)
+                self.assertEqual(installed.read_bytes(), expected)
+                self.assertEqual(language_pack.selected(self.root), "ru")
+                self.assertEqual(setup.main(["--set-language", "en"]), 0)
+            loose.write_bytes(b"incompatible")
+            self.assertEqual(setup.main(["--install-russian", str(loose)]), 1)
+            self.assertEqual(language_pack.selected(self.root), "en")
+            self.assertEqual(installed.read_bytes(), expected)
+            self.assertEqual(setup.main(["--install-russian"]), 0)
+            download.assert_not_called()
+            installed.unlink()
+            download.side_effect = lambda spec, path, *args: shutil.copyfile(archive, path)
+            self.assertEqual(setup.main(["--install-russian"]), 0)
+            download.assert_called_once()
+            self.assertEqual(installed.read_bytes(), expected)
+            self.assertEqual(language_pack.selected(self.root), "ru")
+
+    @unittest.skipUnless(sys.platform == "linux", "Native launcher and flock")
+    def test_play_passes_only_the_current_data_lock(self):
+        import fcntl
+        with patch.dict(os.environ, {"RECOMPLAUNCHER": "1", "RECOMPLAUNCHER_DATA": str(self.base / "Managed data")}):
+            def check_lock(root, *args):
+                fd = int(os.environ["DARKWATCH_DATA_LOCK_FD"])
+                self.assertTrue(os.get_inheritable(fd))
+                self.assertTrue(os.path.samestat(os.fstat(fd), root.stat()))
+                other = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(other)
+            with patch.object(setup, "play", side_effect=check_lock), \
+                    patch.object(setup, "SUPPORT", ROOT / "launcher"):
+                self.assertEqual(setup.main(["--play"]), 0)
+
+    @unittest.skipUnless(sys.platform == "linux", "Native launcher and flock")
+    def test_unpacked_apprun_wrong_input_and_lock(self):
+        import fcntl
+        app = self.base / "Darkwatch Linux"
+        for name, source in payload.sources().items():
+            (app / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, app / name)
+        (app / "Darkwatch.sh").chmod(0o755)
+        script = app / "AppRun"
+        script.symlink_to("Darkwatch.sh")
+        env = dict(PATH=os.environ["PATH"], RECOMPLAUNCHER="1", RECOMPLAUNCHER_DATA=str(self.base / "Managed data"))
+        def invoke():
+            return subprocess.run([script, "--prepare", "--game=" + str(self.image)], cwd=self.base,
+                                  env=env, capture_output=True, text=True, timeout=15)
+        result = invoke()
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("wrong-input game ", result.stdout, result)
+        lock = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, lock)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result = invoke()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Close the running", result.stderr)
+        self.assertFalse((self.root / setup.READY).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

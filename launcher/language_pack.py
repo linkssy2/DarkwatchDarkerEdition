@@ -1,13 +1,18 @@
 """Verified language text and optional voices; original disc files stay intact."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import stat
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib  # Native Linux on Python 3.9 and 3.10
 import uuid
 import zipfile
 import zlib
@@ -91,6 +96,7 @@ class Catalog:
             raise ValueError("Invalid language pack catalog.")
         self.language = data.get("language")
         self.files = data.get("files", {})
+        self.download = data.get("download")
         if (data.get("schema_version") != 1 or not isinstance(self.language, str)
                 or self.language not in LANGUAGES or not isinstance(self.files, dict)):
             raise ValueError("Invalid language pack catalog.")
@@ -130,19 +136,47 @@ class Catalog:
                     return False
         return True
 
+    def install_russian(self, source, current, cancel, notify, require_closed):
+        """Verify the selected file before treating it as text or opening a ZIP."""
+        if self.language != "ru" or set(self.files) != {"language_text.bin"}:
+            raise ValueError("Invalid Russian text catalog.")
+        path = Path(source).absolute()
+        path = checked(path.parent, path.name)
+        loose = path.suffix.lower() == ".bin"
+        invalid = "Choose the official Russian translation ZIP or its language_text.bin file."
+        if loose:
+            row = self.files["language_text.bin"]
+            size, digest = row["size"], "sha256:" + row["sha256"]
+        elif path.suffix.lower() == ".zip" and isinstance(self.download, dict):
+            size, digest = self.download.get("asset_size"), self.download.get("asset_digest")
+        else:
+            raise ValueError(invalid)
+        cancel()
+        if type(size) is not int or not 0 < size <= 16 * 1024 ** 2 or not path.is_file() or path.stat().st_size != size:
+            raise ValueError(invalid)
+        with path.open("rb") as file:
+            data = file.read(size + 1)
+        if len(data) != size or "sha256:" + hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(invalid)
+        if self.validate(current, cancel):
+            return
+        if loose:
+            with self._stage(current, cancel, require_closed) as stage:
+                with checked(stage, "language_text.bin").open("xb") as out:
+                    out.write(data)
+                notify("progress", "Installing Russian resources", percent=100)
+        else:
+            # Open the verified bytes, even if the user replaces the selected file.
+            self._install_zip(io.BytesIO(data), current, cancel, notify, require_closed)
+
     def install(self, archive, current, cancel, notify, require_closed):
-        parent = checked(current, "language")
-        parent.mkdir(exist_ok=True)
-        stage_name = "." + ("portuguese" if self.language == "pt-BR" else self.label.lower()) + "-stage-" + uuid.uuid4().hex
-        stage = checked(parent, stage_name)
-        stage.mkdir()
-        target = checked(parent, self.language)
-        backup = checked(parent, stage_name + "-previous")
-        moved = committed = False
-        try:
-            source = checked(Path(archive).absolute().parent, Path(archive).name)
-            if source.stat().st_size > LIMIT:
-                raise ValueError(f"{self.label} download exceeds the size limit.")
+        source = checked(Path(archive).absolute().parent, Path(archive).name)
+        if source.stat().st_size > LIMIT:
+            raise ValueError(f"{self.label} download exceeds the size limit.")
+        self._install_zip(source, current, cancel, notify, require_closed)
+
+    def _install_zip(self, source, current, cancel, notify, require_closed):
+        with self._stage(current, cancel, require_closed) as stage:
             with zipfile.ZipFile(source) as bundle:
                 entries = bundle.infolist()
                 if len(entries) != len(self.files) or {e.filename for e in entries} != set(self.files):
@@ -166,6 +200,19 @@ class Catalog:
                     if total != row["size"] or digest.hexdigest() != row["sha256"]:
                         raise ValueError(f"{self.label} download is damaged or incompatible.")
                     notify("progress", f"Installing {self.label} resources", percent=int(100 * (index + 1) / len(entries)))
+
+    @contextmanager
+    def _stage(self, current, cancel, require_closed):
+        parent = checked(current, "language")
+        parent.mkdir(exist_ok=True)
+        stage_name = "." + ("portuguese" if self.language == "pt-BR" else self.label.lower()) + "-stage-" + uuid.uuid4().hex
+        stage = checked(parent, stage_name)
+        stage.mkdir()
+        target = checked(parent, self.language)
+        backup = checked(parent, stage_name + "-previous")
+        moved = committed = False
+        try:
+            yield stage
             cancel()
             require_closed()
             if target.exists():

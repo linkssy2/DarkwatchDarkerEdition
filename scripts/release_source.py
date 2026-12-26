@@ -6,6 +6,7 @@ from itertools import chain
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import zipfile
 
 
 class SourceMismatch(ValueError):
@@ -56,6 +57,28 @@ def expected_tree(source: Path, audit: dict, version: str) -> dict[str, dict[str
         expected[name] = {'sha': hashlib.sha1(blob).hexdigest(),
                           'mode': '100755' if name.endswith('.sh') else '100644',
                           'type': 'blob'}
+    return expected
+
+
+def verify_archive(archive: Path, source: Path, audit: dict, version: str) -> dict:
+    """Require the named release ZIP to reproduce every audited blob and its mode."""
+    expected = expected_tree(source, audit, version)
+    _require(archive.name == f'Darkwatch-Darker-Edition-{version}-Source.zip',
+             'Incorrect source archive name')
+    with archive.open('rb') as stream:
+        _require(hashlib.file_digest(stream, 'sha256').hexdigest() == audit['archive']['sha256'],
+                 'Source archive differs from audit')
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as package:
+            prefix = archive.stem + '/'
+            _require(sorted(package.namelist()) == [prefix + name for name in sorted(expected)],
+                     'Source archive inventory differs from audit')
+            for name, row in expected.items():
+                entry = package.getinfo(prefix + name)
+                _require(entry.external_attr >> 16 == int(row['mode'], 8) and
+                         entry.file_size == (source / name).stat().st_size and
+                         package.read(entry) == (source / name).read_bytes(),
+                         'Source archive mode or content mismatch: ' + name)
     return expected
 
 

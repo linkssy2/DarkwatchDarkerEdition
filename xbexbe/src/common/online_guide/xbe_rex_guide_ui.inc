@@ -13,6 +13,17 @@ uint64_t TrialGuidePictureTexture(const uint8_t* rgba,size_t bytes,uint64_t revi
 #include "rexliveless/ui.inc"
 
 namespace rexglue_guide {
+inline void OpenGuideUrl(const std::string& url){
+#ifdef DARKWATCH_NATIVE_LINUX
+    auto* address=SDL_strdup(url.c_str());
+    if(address&&!SDL_RunOnMainThread([](void* data){
+        SDL_OpenURL(static_cast<const char*>(data));
+        SDL_free(data);
+    },address,false))SDL_free(address);
+#else
+    ShellExecuteA(nullptr,"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+#endif
+}
 class GuideDialog {
     friend struct GuideFixture;
     trial_online::View state_;
@@ -97,11 +108,28 @@ class GuideDialog {
     void ChooseCustomPicture(){
         if(picture_import_)return;
         auto request=std::make_shared<PictureImport>();picture_import_=request;picture_error_.clear();
+#ifdef DARKWATCH_NATIVE_LINUX
+        using Pending=std::shared_ptr<PictureImport>;
+        auto* pending=new(std::nothrow) Pending(request);
+        if(!pending||!SDL_RunOnMainThread([](void* data){
+            static constexpr SDL_DialogFileFilter filters[]={{"Pictures","png;jpg;jpeg;bmp"}};
+            SDL_ShowOpenFileDialog([](void* data,const char* const* files,int){
+                std::unique_ptr<Pending> guard(static_cast<Pending*>(data));
+                auto& result=**guard;
+                result.cancelled=files&&!files[0];
+                try{if(files&&files[0])result.loaded=trial_online::LoadGamerpicImage(files[0],result.pixels);}catch(...){}
+                result.done.store(true,std::memory_order_release);
+            },data,static_cast<SDL_Window*>(app::Window()),filters,1,nullptr,false);
+        },pending,false)){
+            delete pending;picture_import_.reset();picture_error_="Could not open the picture chooser. Please retry.";
+        }
+#else
         const auto owner=static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
         try{std::thread([request,owner]{
             try{std::filesystem::path path;if(trial_online::ChooseGamerpicFile(owner,path,request->cancelled))request->loaded=trial_online::LoadGamerpicImage(path,request->pixels);}catch(...){}
             request->done.store(true,std::memory_order_release);
         }).detach();}catch(...){picture_import_.reset();picture_error_="Could not open the picture chooser. Please retry.";}
+#endif
     }
     void BuildRows(){
         using A=trial_online::Action;
@@ -120,7 +148,7 @@ class GuideDialog {
                     t.line2="Click or press F10 to view achievements";toasts_.push_back(std::move(t));}
                 TrialOnlineGuideSetOpen(false);
             });
-            row("View on XB Online","Open your online profile",[user=state_.username]{const auto url="https://xb.live/u/"+trial_online::Encode(user);ShellExecuteA(nullptr,"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL);});
+            row("View on XB Online","Open your online profile",[user=state_.username]{OpenGuideUrl("https://xb.live/u/"+trial_online::Encode(user));});
             unsigned earned=0,points=0;for(const auto& a:state_.achievements)if(a.earned){++earned;points+=a.points;}
             text(std::to_string(earned)+" / "+std::to_string(state_.achievements.size())+" unlocked - "+std::to_string(points)+" G");
             for(const auto& a:state_.achievements){
@@ -140,11 +168,11 @@ class GuideDialog {
         if(page.kind==PageKind::kSignInHome){
             if(state_.pending){
                 row(state_.code,"Select to copy your sign-in code",[code=state_.code]{ImGui::SetClipboardText(code.c_str());});
-                row("Continue in browser","Approve this device on xb.live",[code=state_.code]{const auto url="https://xb.live/link?code="+trial_online::Encode(code);ShellExecuteA(nullptr,"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL);});
+                row("Continue in browser","Approve this device on xb.live",[code=state_.code]{OpenGuideUrl("https://xb.live/link?code="+trial_online::Encode(code));});
                 row("Cancel sign-in","",[this]{Submit(A::SignOut);},true);
             }else{
                 row(state_.busy?"Connecting...":"Sign in to XB Online","Use your existing account. No XRevive installation needed.",[this]{Submit(A::SignIn);},true);
-                row("Create an account","Sign up securely on xb.live, then return here to sign in",[]{ShellExecuteA(nullptr,"open","https://xb.live/xb-online",nullptr,nullptr,SW_SHOWNORMAL);});
+                row("Create an account","Sign up securely on xb.live, then return here to sign in",[]{OpenGuideUrl("https://xb.live/xb-online");});
                 text("Approve the connection in your browser. Your password stays on xb.live.");
             }
         }else if(page.kind==PageKind::kCredits){

@@ -39,6 +39,9 @@ struct Held { uint32_t record, data; };
 std::vector<Held> held;
 // Count: bits 0..1; Cassidy slots: 2..3; spectral P2/P1: 4/5; additional IDs: 8..15.
 std::atomic<unsigned> mission{0};
+// Original network play has no replacement mission bits. The loader thread
+// still needs to distinguish its bank requests from a solo chapter.
+std::atomic<bool> original_online_campaign{false};
 // Versus has four input ports; keep its choices separate from the campaign pair.
 std::atomic<unsigned> versus_mission{0};
 std::atomic<unsigned> preload_generation{0};
@@ -311,6 +314,7 @@ void Reset(const X86Context& ctx, uint8_t* base) {
     DarkwatchResetWeaponChoices();
     DarkwatchResetSightMode();
     mission.store(0);
+    original_online_campaign.store(false);
     versus_mission.store(0);
     mission_mode = 0;
     local_count = 0; online_ordinal = 2;
@@ -410,7 +414,9 @@ void DarkwatchCharacterMissionBegin(X86Context& ctx, uint8_t* base) {
                           choices[1] == cassidy || choices[1] == spectral};
     owner = ctx.esi;
     if (!DarkwatchCharacterContentReady()) {
-        const unsigned failed = DarkwatchOriginalContentReady() ? 0 : count == 2 ? 3 : unsigned(choices[0]) ? 1 : 0;
+        const bool original = DarkwatchOriginalContentReady();
+        original_online_campaign.store(original && online_ordinal < 2);
+        const unsigned failed = original ? 0 : count == 2 ? 3 : unsigned(choices[0]) ? 1 : 0;
         unavailable.store(failed);
         for (unsigned player = 0; player < count; ++player)
             if (failed & (1u << player)) Reject(base, player, "content", 0,
@@ -468,10 +474,13 @@ void DarkwatchCharacterFile(X86Context& ctx, uint8_t* base) {
         }
     }
     const auto path_hash = Hash(path);
-    // Startup's recorded stream embeds the old actor table, before character selection.
+    // The disc stream embeds the old actor tables. Both profiles install
+    // networked characters, props and weapons in the individual resources.
     constexpr char startup_path[] = "streaming/set0_resources.str";
-    const bool startup = PathEquals(path, startup_path) && DarkwatchCharacterContentReady();
-    if (!state && !startup) return;
+    const bool startup = PathEquals(path, startup_path) &&
+        (DarkwatchCharacterContentReady() || DarkwatchOriginalContentReady());
+    const bool original_online = !state && original_online_campaign.load();
+    if (!state && !startup && !original_online) return;
     if (state && SelectedCinematicPath(path, state)) {
         std::memcpy(base + ctx.ebp - 0x108, path.c_str(), path.size() + 1);
         return;
@@ -483,6 +492,9 @@ void DarkwatchCharacterFile(X86Context& ctx, uint8_t* base) {
         Hash(path.substr(path.size() - 15)) == Hash("_streamfile.str");
     const bool audio_stream = path.size() > 9 &&
         Hash(path.substr(path.size() - 9)) == Hash("Audio.str");
+    // In original online co-op the cached solo bank stream can wait forever
+    // on a mismatched request. Keep the stock list and use individual banks.
+    if (original_online && !startup && !audio_stream) return;
     std::string audio_path;
     if (audio_stream) {
         // Audio bundles embed the old bank layout too; use its verified individual-file fallback.
@@ -593,6 +605,9 @@ bool DarkwatchCharacterPrepareOnline(const X86Context& ctx, uint8_t* base) {
     if (online_ordinal == 2) return true;
     const auto versus = versus_mission.load();
     const auto state = versus ? versus : mission.load();
+    // A verified original-only campaign uses the game's Chaz/CoOpChaz templates.
+    // It still has two online ordinals, but no replacement dependencies to acquire.
+    if (original_online_campaign.load()) return true;
     uint32_t manager = 0, count = 0; bool coop = false;
     if ((state & 3) != 2 || !owner || !Read(base, uint64_t(owner) + 0x4C, count) || count != 1 ||
         !Read(base, 0x4AD370, manager) || !CoopTemplate(base, manager, coop)) {

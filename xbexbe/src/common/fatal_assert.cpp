@@ -4,7 +4,13 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef DARKWATCH_NATIVE_LINUX
+#include <sys/uio.h>
+#include <unistd.h>
+using SIZE_T = size_t;
+#else
 #include <windows.h>
+#endif
 #include <cstring>
 #include "cpu/x86_context.h"
 #include "core/log.h"
@@ -14,9 +20,15 @@ void DarkwatchFatalAssert(X86Context& ctx, uint8_t* base) {
     if (!base || ctx.eax != 5 || ctx.ebp < 0x238 || ctx.esp != ctx.ebp - 0x238 ||
         ctx.ecx != ctx.ebp - 0x10) return;
     auto read = [&](uint64_t address, void* out, SIZE_T size) {
+#ifdef DARKWATCH_NATIVE_LINUX
+        if (!address || address + size > (uint64_t(1) << 32)) return false;
+        iovec local{out, size}, guest{base + address, size};
+        return process_vm_readv(getpid(), &local, 1, &guest, 1, 0) == ssize_t(size);
+#else
         SIZE_T copied = 0;
         return address && address + size <= (uint64_t(1) << 32) &&
             ReadProcessMemory(GetCurrentProcess(), base + address, out, size, &copied) && copied == size;
+#endif
     };
     uint32_t frame[4]{}; // caller, expression, file, line; beyond the CRT's local buffer.
     if (read(uint64_t(ctx.ebp) + 4, frame, sizeof(frame)))

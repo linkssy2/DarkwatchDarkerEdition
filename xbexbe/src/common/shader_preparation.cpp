@@ -1,4 +1,5 @@
 #include "common/shader_preparation.h"
+#ifndef DARKWATCH_NATIVE_LINUX
 #include "common/render_shaders.h"
 #include "common/shader_preparation_catalogue.h"
 #include "common/shader_preparation_observed.h"
@@ -416,3 +417,9 @@ void DarkwatchPrepareShaders(X86Context& ctx, uint8_t* base) {
     Progress(kTotal, "Shaders are ready.", true);
     app::FinishPreparation(0);
 }
+#else
+// The Vulkan renderer builds its own cache. Never report a D3D preparation stamp.
+int darkwatch::PrepareShaders() { return -1; }
+void darkwatch::LoadingFrame() {}
+void DarkwatchPrepareShaders(X86Context&, uint8_t*) {}
+#endif

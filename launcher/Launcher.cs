@@ -17,9 +17,9 @@ using Microsoft.Win32;
 #if !DIRECT_PLAY
 [assembly: AssemblyTitle("Darkwatch: Darker Edition")]
 [assembly: AssemblyProduct("Darkwatch: Darker Edition")]
-[assembly: AssemblyVersion("0.9.0.0")]
-[assembly: AssemblyFileVersion("0.9.0.0")]
-[assembly: AssemblyInformationalVersion("0.9.0")]
+[assembly: AssemblyVersion("0.9.1.0")]
+[assembly: AssemblyFileVersion("0.9.1.0")]
+[assembly: AssemblyInformationalVersion("0.9.1")]
 #endif
 
 namespace DarkwatchDarkerEdition
@@ -85,6 +85,7 @@ namespace DarkwatchDarkerEdition
                 case "Downloading the Russian translation...": return "Descargando la traducción al ruso…";
                 case "Could not download the Russian translation. Check your connection and try again.": return "No se pudo descargar la traducción al ruso. Comprueba tu conexión e inténtalo de nuevo.";
                 case "The Russian translation download failed verification. Try again.": return "La traducción al ruso no superó la verificación. Vuelve a descargarla.";
+                case "Choose the official Russian translation ZIP or its language_text.bin file.": return "Elige el ZIP oficial de la traducción al ruso o su archivo language_text.bin.";
                 case "Installing Russian resources": return "Instalando los recursos en ruso";
                 case "Russian installed. Choose Русский before starting. Voices stay in English.": return "Ruso instalado. Elige Русский antes de iniciar el juego. Las voces siguen en inglés.";
                 case "Extracting the verified release...": return "Extrayendo la versión verificada…";
@@ -201,6 +202,15 @@ namespace DarkwatchDarkerEdition
             };
             Get<Button>("PortugueseButton").Click += async delegate { await Run("--install-portuguese", null); };
             Get<Button>("RussianButton").Click += async delegate { await Run("--install-russian", null); };
+            Get<Button>("RussianFileButton").Click += async delegate {
+                if (busy || !ready) return;
+                var dialog = new OpenFileDialog {
+                    Title = Copy("Select the Russian translation ZIP or language_text.bin", "Elige el ZIP de la traducción al ruso o language_text.bin"),
+                    Filter = Copy("Russian translation", "Traducción al ruso") + " (*.zip, *.bin)|*.zip;*.bin",
+                    CheckFileExists = true, Multiselect = false
+                };
+                if (dialog.ShowDialog(window) == true) await Run("--install-russian", dialog.FileName);
+            };
             Get<ComboBox>("LanguageChoice").SelectionChanged += async delegate {
                 if (updatingLanguage || busy || !installed) return;
                 var selected = Get<ComboBox>("LanguageChoice").SelectedItem as ComboBoxItem;
@@ -484,6 +494,9 @@ namespace DarkwatchDarkerEdition
                 : Copy("INSTALL PORTUGUESE TRANSLATION", "INSTALAR TRADUCCIÓN AL PORTUGUÉS");
             Get<Button>("PortugueseButton").ToolTip = "Portuguese text and subtitles by HNNEWGAMES, adapted for Darker Edition. Optional Spanish voices require your European PS2 ISO; otherwise voices remain English.";
             Get<Button>("RussianButton").IsEnabled = !busy && ready;
+            Get<Button>("RussianFileButton").IsEnabled = !busy && ready;
+            Get<Button>("RussianFileButton").Content = Copy("INSTALL RUSSIAN FROM FILE", "INSTALAR RUSO DESDE ARCHIVO");
+            Get<Button>("RussianFileButton").ToolTip = Copy("Choose the Russian translation ZIP or language_text.bin. No internet connection needed.", "Elige el ZIP de la traducción al ruso o language_text.bin. No se necesita conexión a Internet.");
             Get<Button>("RussianButton").Content = russianInstalled
                 ? Copy("DOWNLOAD AND REINSTALL RUSSIAN", "DESCARGAR Y REINSTALAR RUSO")
                 : Copy("DOWNLOAD AND INSTALL RUSSIAN", "DESCARGAR E INSTALAR RUSO");
@@ -644,6 +657,7 @@ namespace DarkwatchDarkerEdition
                 : action == "--download-update" ? Copy("Downloading and preparing the update…", "Descargando y preparando la actualización…")
                 : action == "--use-installation" ? Copy("Checking the selected installation…", "Comprobando la instalación seleccionada…")
                 : action == "--install-hd-textures" ? Copy("Checking your HD texture pack…", "Comprobando el paquete de texturas HD…")
+                : action == "--install-russian" && argument != null ? Copy("Checking the Russian translation file…", "Comprobando el archivo de la traducción al ruso…")
                 : action == "--install-russian" ? Copy("Preparing to download the Russian translation…", "Preparando la descarga de la traducción al ruso…")
                 : action == "--install-spanish" || action == "--install-french" || action == "--install-german" || action == "--install-italian" ? Copy("Checking your PS2 disc…", "Comprobando tu disco de PS2…")
                 : action == "--set-language" ? Copy("Changing language…", "Cambiando el idioma…")

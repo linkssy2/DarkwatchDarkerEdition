@@ -1,6 +1,15 @@
 #pragma once
+#ifdef DARKWATCH_NATIVE_LINUX
+#include <climits>
+#include <cstdint>
+#include <memory>
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
+#include <openssl/rand.h>
+#else
 #include <windows.h>
 #include <bcrypt.h>
+#endif
 #include <array>
 #include <vector>
 #include <stdexcept>
@@ -8,6 +17,33 @@
 namespace trial_nat {
 using Bytes=std::vector<uint8_t>;
 struct Crypto {
+#ifdef DARKWATCH_NATIVE_LINUX
+    static void Random(uint8_t* p,size_t n){
+        if(n>INT_MAX||RAND_bytes(p,int(n))!=1)throw std::runtime_error("NAT random generator failed");
+    }
+    static std::array<uint8_t,32> Hmac(const uint8_t* key,size_t key_size,const uint8_t* data,size_t size){
+        std::array<uint8_t,32> out{};unsigned written=0;
+        if(key_size>INT_MAX||!HMAC(EVP_sha256(),key,int(key_size),data,size,out.data(),&written)||written!=out.size())
+            throw std::runtime_error("NAT HMAC failed");
+        return out;
+    }
+    static bool Open(const std::array<uint8_t,32>& secret,const uint8_t* nonce,const uint8_t* aad,size_t aad_size,
+                     const uint8_t* encrypted,size_t size,Bytes& out){
+        if(size<16||size>INT_MAX||aad_size>INT_MAX)return false;
+        std::unique_ptr<EVP_CIPHER_CTX,decltype(&EVP_CIPHER_CTX_free)> ctx(EVP_CIPHER_CTX_new(),EVP_CIPHER_CTX_free);
+        // OpenSSL's AES-GCM default IV length is the protocol's 12 bytes.
+        int written=0,final=0;
+        Bytes plaintext(size);
+        if(!ctx||EVP_DecryptInit_ex(ctx.get(),EVP_aes_256_gcm(),nullptr,secret.data(),nonce)!=1||
+           EVP_DecryptUpdate(ctx.get(),nullptr,&written,aad,int(aad_size))!=1||
+           EVP_DecryptUpdate(ctx.get(),plaintext.data(),&written,encrypted,int(size-16))!=1||
+           EVP_CIPHER_CTX_ctrl(ctx.get(),EVP_CTRL_GCM_SET_TAG,16,const_cast<uint8_t*>(encrypted+size-16))!=1||
+           EVP_DecryptFinal_ex(ctx.get(),plaintext.data()+written,&final)!=1||size_t(written+final)!=size-16){
+            OPENSSL_cleanse(plaintext.data(),plaintext.size());return false;
+        }
+        plaintext.resize(size-16);out=std::move(plaintext);return true;
+    }
+#else
     static void Check(NTSTATUS s){if(s<0)throw std::runtime_error("NAT crypto provider failed");}
     static void Random(uint8_t* p,size_t n){Check(BCryptGenRandom(nullptr,p,ULONG(n),BCRYPT_USE_SYSTEM_PREFERRED_RNG));}
     static std::array<uint8_t,32> Hmac(const uint8_t* key,size_t key_size,const uint8_t* data,size_t size){
@@ -34,5 +70,6 @@ struct Crypto {
         if(status<0||written!=plaintext.size()){SecureZeroMemory(plaintext.data(),plaintext.size());return false;}
         out=std::move(plaintext);return true;
     }
+#endif
 };
 }

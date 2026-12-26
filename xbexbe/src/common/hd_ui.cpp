@@ -12,6 +12,12 @@
 #include <atomic>
 #include <filesystem>
 #include "cpu/x86_context.h"
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace darkwatch {
 namespace {
@@ -24,7 +30,9 @@ bool Font(const hd::Asset& a) { return a.offset >= 93423668 && a.offset <= 94154
 class HdUi final : public gpu::Extension {
     GameplayTextures gameplay_;
     SpectralHandTextures spectral_hands_;
+#ifdef _WIN32
     HANDLE file_ = INVALID_HANDLE_VALUE, mapping_ = nullptr;
+#endif
     const uint8_t* data_ = nullptr;
     uint64_t bytes_ = 0;
     std::array<hd::PackEntry, std::size(hd::kAssets)> entries_{};
@@ -36,9 +44,13 @@ public:
     const gpu::ShaderHooks* Shaders() const override { return &RenderShaders(); }
     bool GameplayAvailable() const { return gameplay_.Available(); }
     ~HdUi() override {
+#ifdef _WIN32
         if (data_) UnmapViewOfFile(data_);
         if (mapping_) CloseHandle(mapping_);
         if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_);
+#else
+        if (data_) munmap(const_cast<uint8_t*>(data_), bytes_);
+#endif
     }
     bool Open(const std::filesystem::path& path) {
         gameplay_.Open(path.parent_path() / "gameplay-hd");
@@ -46,6 +58,7 @@ public:
                              kHandSeamOffset, kHandSeamBytes, kHandSeamHash);
         // Prepare the optional hand atlases before gameplay to avoid a first-draw hitch.
         spectral_hands_.Prepare(gameplay_);
+#ifdef _WIN32
         file_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
         LARGE_INTEGER size{};
         if (file_ == INVALID_HANDLE_VALUE || !GetFileSizeEx(file_, &size) || size.QuadPart <= 0 ||
@@ -54,6 +67,20 @@ public:
         mapping_ = CreateFileMappingW(file_, nullptr, PAGE_READONLY, 0, 0, nullptr);
         if (!mapping_) return false;
         data_ = static_cast<const uint8_t*>(MapViewOfFile(mapping_, FILE_MAP_READ, 0, 0, 0));
+#else
+        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0) return false;
+        struct stat size{};
+        if (fstat(fd, &size) || !S_ISREG(size.st_mode) || size.st_size <= 0 || size.st_size > (1ll << 30)) {
+            close(fd);
+            return false;
+        }
+        bytes_ = uint64_t(size.st_size);
+        void* mapping = mmap(nullptr, bytes_, PROT_READ, MAP_PRIVATE, fd, 0);
+        close(fd);
+        if (mapping == MAP_FAILED) return false;
+        data_ = static_cast<const uint8_t*>(mapping);
+#endif
         if (!data_ || !hd::ValidatePack({data_, size_t(bytes_)}, hd::kAssets)) return false;
         std::memcpy(entries_.data(), data_ + sizeof(hd::PackHeader), sizeof(entries_));
         // Verify/preload fonts, HUD and intro art before the original game starts.

@@ -76,7 +76,7 @@ def managed_root():
 CAMPAIGN_BUILDS = {'b96f88fd964f149c11915794a595f9597ab29a8209166d54d4f05a5cc2bf3c04': {'packfile.pck': (199254290, '7f520632e0f2ceac93b3d0cccdf91af8011907d399ae85dec01e2c3c6fe68a83'), 'LvlSingl.pck': (3012989507, '0afa41525e9983e6df7580b27caba1824f4a0c8a23a5030abc0422fa14e58f94'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'd5880fb87e6f12dab0faeb5f5a1b2b9f8fa53df304624ed7a17885df3688ad37': {'packfile.pck': (200704954, '656c752a29c0dfa52bfb557f911a40233ef53c13bdaa67b56c6b38ffbf3b38df'), 'LvlSingl.pck': (3045288515, '6553332771df115b726b9e2b7d3dba2f7a24ae59134f3cfdb41ca0f886eb1692'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'dcddfb265d8578e3dedb9651db05dd2681c192ec3cd8cbb40f666a24869749c4': {'packfile.pck': (200704954, 'a414e23dae485790f1aba7e36e63746c0f7cb6eb66a69ca0861db705d8146719'), 'LvlSingl.pck': (3045288515, 'a2724db84e595461b5ed4c2e35613fb925f2cdf6233692c9e1859e6f96cf6f9f'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'e918d35dc34a1e6718af978828dff8ea32efe5dcf7f2f556c073f33c8b5e26cf': {'packfile.pck': (200704954, '5204b0dce560336ba80cb65d6dfc4e73a0504f73d5742dc2c6e837c03f215fac'), 'LvlSingl.pck': (3045288515, '797f73cab89874e431ea94996b158b19afa77eb940e03c3266ab9079e2b07bfb'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, '5eefd4a5a7406b2d30b5ff0ddec8d31e8eaf2151d966a5e2b06c0481883cadbe': {'packfile.pck': (200704954, '02774c265a1f838adf99db7ee946b59695ac6d6638e86c4b3b6db3179e848907'), 'LvlSingl.pck': (3045288515, '7d81366ee928f4db9e328a47ce42b9057378656a71059f586e15d85591ea7631'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, '4a2be3fee76f967a76f98c5c3ce8bba48ba133f4130f0a230d4d2e7304180646': {'packfile.pck': (200442226, '3736a8837f9d36e83216aae940118a7944d19e81b9a30794f7799779fe6b9206'), 'LvlSingl.pck': (3031343683, '19bf1ec7de1dd65eaee13c98fef01aebb6c48fe496c7ec1214309fa3c6514ed6'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}, 'ed8ca59ef3abb0c3cb5ecece02d15379d9ce9f594bf0692acb90a34a21d287cc': {'packfile.pck': (200442226, '02bef06ae69fb66e6358d16fef1eeb494060ad1da7f23b2e951c8c2392092067'), 'LvlSingl.pck': (3031343683, '6d93ed66a681d77987736a69cc53ac2df2dc9372104022243a492eb57a04d0e4'), 'audio.pck': (152395109, '33226641a88f2323465ad2fc2b9fd1642d8346a304f7ff38779688820775a285')}}
 
 DISC_SOURCE = "disc-source.toml"
-PACKAGE_VERSION = "0.9.0"
+PACKAGE_VERSION = "0.9.1"
 RELEASE_PROFILE = {"name": "release-candidate", "diagnostics": False, "strict_assets": True}
 PRIVATE_PROFILE = {"name": "private-online-test", "diagnostics": True, "strict_assets": True}
 # Maximum time without a completed shader, not a limit on the whole preparation.
@@ -819,37 +819,31 @@ class Setup:
         if code == "pt-BR":
             yield safe_path(self.package, "payload/portuguese-text.zip")
             return
+        if staged is not None:
+            # The file picker and the Proton handoff both use the verified local path.
+            yield staged
+            return
 
         import http.client
         import release_download
 
-        info = read_json(safe_path(self.package, "payload/russian-catalog.json")).get("download")
+        info = self.text_catalogs[code].download
         if not isinstance(info, dict) or not info.get("asset_url"):
             raise SetupError("This launcher cannot download the Russian translation. Update the launcher.")
         invalid = "The Russian translation download failed verification. Try again."
-        with ExitStack() as stack:
-            if staged is None:
-                folder = stack.enter_context(tempfile.TemporaryDirectory(prefix=".russian-download-", dir=self.root))
-                archive = Path(folder) / "russian-text.zip"
-                message = "Downloading the Russian translation..."
-                self.notify("progress", message, percent=5)
-                try:
-                    release_download.download(info, archive, lambda event, _, **kw: self.notify(event, message, **kw),
-                                              self.check_cancel)
-                except Cancelled:
-                    raise
-                except (OSError, http.client.HTTPException) as error:
-                    raise SetupError("Could not download the Russian translation. Check your connection and try again.") from error
-                except ValueError as error:
-                    raise SetupError(invalid) from error
-            else:
-                # Native Linux downloads outside Wine. Recheck the handoff against the packaged catalog.
-                path = Path(staged).absolute()
-                archive = gameplay_hd.checked(path.parent, path.name)
-            self.check_cancel()
-            if (not archive.is_file() or archive.stat().st_size != info.get("asset_size") or
-                    "sha256:" + self.digest(archive) != info.get("asset_digest")):
-                raise SetupError(invalid)
+        with tempfile.TemporaryDirectory(prefix=".russian-download-", dir=self.root) as folder:
+            archive = Path(folder) / "russian-text.zip"
+            message = "Downloading the Russian translation..."
+            self.notify("progress", message, percent=5)
+            try:
+                release_download.download(info, archive, lambda event, _, **kw: self.notify(event, message, **kw),
+                                          self.check_cancel)
+            except Cancelled:
+                raise
+            except (OSError, http.client.HTTPException) as error:
+                raise SetupError("Could not download the Russian translation. Check your connection and try again.") from error
+            except ValueError as error:
+                raise SetupError(invalid) from error
             yield archive
 
     def install_translation(self, code, russian_archive=None):
@@ -867,7 +861,8 @@ class Setup:
         if shutil.disk_usage(self.root).free < needed:
             raise SetupError(f"Not enough free space to install the {label} translation.")
         with self.translation_archive(code, russian_archive) as archive:
-            catalog.install(archive, current, self.check_cancel, self.notify, require_closed)
+            install = catalog.install_russian if code == "ru" else catalog.install
+            install(archive, current, self.check_cancel, self.notify, require_closed)
         self.remember_language(current, catalog)
         self.save_verification(current)
         return dict(installed=True, ready=True, update_available=False, install_dir=str(current),
@@ -1687,7 +1682,7 @@ def main(argv=None):
     action.add_argument("--install-italian", type=Path)
     action.add_argument("--install-portuguese", action="store_true")
     action.add_argument("--install-russian", action="store_true")
-    parser.add_argument("--russian-archive", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--russian-archive", type=Path, help="Use the official Russian translation ZIP or language_text.bin with --install-russian")
     action.add_argument("--set-language", choices=("en", *language_pack.LANGUAGES))
     action.add_argument("--verify", action="store_true")
     action.add_argument("--play", action="store_true")

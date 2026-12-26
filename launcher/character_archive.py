@@ -11,6 +11,14 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def sha_stream(stream):
+    # The supported Ubuntu 22.04 system Python predates hashlib.file_digest.
+    digest = hashlib.sha256()
+    while block := stream.read(1024 * 1024):
+        digest.update(block)
+    return digest.hexdigest()
+
+
 def crc_table():
     result = []
     for byte in range(256):

@@ -1,6 +1,8 @@
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
 #include "common/hd_ui_assets.h"
 #include "common/hd_ui_filter.h"
 #include "common/hd_ui_font.h"
@@ -108,10 +110,15 @@ int main(int argc, char** argv) {
         if (argc != 3 && argc != 4) throw std::runtime_error("usage: prepare_hd_ui original-packfile output-pack [restored-art-directory]");
         const std::filesystem::path art = argc==4 ? std::filesystem::path(argv[3]) : std::filesystem::path{};
         const auto overrides=Overrides(art);
+#ifdef _WIN32
         const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         struct ComScope{bool active;~ComScope(){if(active)CoUninitialize();}} com_scope{SUCCEEDED(com)};
         Microsoft::WRL::ComPtr<IWICImagingFactory> imaging;
         if(SUCCEEDED(com))CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&imaging));
+        auto decoder=imaging.Get();
+#else
+        constexpr png_image decoder{.version=PNG_IMAGE_VERSION};
+#endif
         std::ifstream source(argv[1], std::ios::binary);
         if (!source) throw std::runtime_error("Original packfile could not be opened");
         const std::filesystem::path output(argv[2]), temporary = output.string() + ".tmp";
@@ -135,7 +142,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error(std::string("Native texture decode failed: ")+a.name);};
             if(overrides[i]&&overrides[i]->image){
                 std::string reason;
-                if(hd::ReadPng(imaging.Get(),art,*overrides[i]->image,a.width*4,a.height*4,large,reason)){
+                if(hd::ReadPng(decoder,art,*overrides[i]->image,a.width*4,a.height*4,large,reason)){
                     if(overrides[i]->original_alpha){
                         decode();const auto original=hd_ui::Upscale4x(a.width,a.height,pixels);
                         if(original.size()!=large.size())throw std::runtime_error("Original material alpha extent");
@@ -153,7 +160,7 @@ int main(int argc, char** argv) {
                 uint32_t replaced=0;
                 for(const auto& region:overrides[i]->regions){
                     std::string reason;std::vector<uint8_t> cell;const auto& d=region.dest;
-                    if(!hd::ReadPng(imaging.Get(),art,region.image,d[2]*4,d[3]*4,cell,reason)){
+                    if(!hd::ReadPng(decoder,art,region.image,d[2]*4,d[3]*4,cell,reason)){
                         std::cerr<<"Original cell retained for "<<a.name<<" ["<<d[0]<<','<<d[1]<<"]: "<<reason<<'\n';continue;}
                     if(large.empty()){decode();large=hd_ui::Upscale4x(a.width,a.height,pixels);if(large.size()!=hd::PixelBytes(a))throw std::runtime_error("Partial atlas baseline failed");}
                     // Gameplay runes keep their exact authored opacity and transparent
@@ -210,8 +217,12 @@ int main(int argc, char** argv) {
         file.close();
         if (!file) throw std::runtime_error("HD asset finalization failed");
         // MoveFileEx atomically replaces the cache only after every original identity passes.
+#ifdef _WIN32
         if (!MoveFileExW(temporary.c_str(), output.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             throw std::runtime_error("HD asset replacement failed");
+#else
+        std::filesystem::rename(temporary, output);
+#endif
         std::cout << "Prepared " << entries.size() << " pinned identities: "<<restored<<" restored PNGs, "<<fonts
                   <<" reconstructed font sheets, "<<partial<<" partial atlases, "<<originals<<" originals retained; " << header.bytes << " bytes. Videos unchanged.\n";
     } catch (const std::exception& error) {

@@ -31,7 +31,9 @@
 | `launcher/character_reload.py`, `character_starter_reload.py`, `character_weapon_pose.py`, `character_weapon_hold.py` | Body-action timing, smooth starter reload phases, visible aim and support-hand contact. |
 | `launcher/ps2_*.py`, `language_pack.py`, language catalogs | Local import of text, dialogue and compatible movie audio from supported PS2 discs. |
 | `launcher/release_check.py`, `release_download.py`, `release_update.py` | Release discovery, verified download and managed-file update with rollback. |
-| `launcher/linux/`, `tools/package_linux.py` | Experimental Proton launcher and exact Windows-payload packaging. |
+| `launcher/linux/`, `tools/package_linux.py` | Archived Proton tools for reproducing the 0.9.0 layout. |
+| `xbexbe/linux/`, `patches/xbexbe-linux.patch` | Native Linux platform, Vulkan renderer integration and desktop launcher. |
+| `scripts/build_native_linux.py`, `scripts/package_native_linux.py`, `launcher/native_linux/` | Pinned builds, native setup, migration and AppImage packaging. |
 | `cheats.*`, `campaign_replay.*` | Offline Gunslinger cheats, session-only art access and Showdown Animatic eligibility. |
 | `tools/russian-translation.json`, `tools/prepare_ru_catalog.py` | Editable Russian text and compiler for the launcher pack. |
 | `language_russian.h`, `russian_encoding.h`, `russian_font.h` | PC menu strings, native character mapping and Cyrillic glyphs. |

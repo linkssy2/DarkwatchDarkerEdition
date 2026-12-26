@@ -1,6 +1,11 @@
+#ifdef DARKWATCH_NATIVE_LINUX
+#include <SDL3/SDL.h>
+#include "common/menu_cursor.h"
+#else
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
 #include <imgui.h>
 #include <algorithm>
 #include <cfloat>
@@ -36,6 +41,40 @@ void DarkwatchOnlineWindow(void* window) {
     rexglue_guide::ui::ConfigureFonts(ImGui::GetIO().Fonts);
 }
 void DarkwatchOnlineFinalize() { rexglue_guide::ui::FinalizeGamerpics(); }
+#ifdef DARKWATCH_NATIVE_LINUX
+bool darkwatch::OnlineEvent(SDL_Window*,const SDL_Event& event) {
+    switch (event.type) {
+    case SDL_EVENT_WINDOW_FOCUS_LOST: {
+        std::lock_guard lock(trial_online_toast_mutex);
+        trial_online_toast_pressed=false;
+        return false;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (event.button.button==SDL_BUTTON_LEFT &&
+            TrialOnlineGuidePointer(event.button.down,event.button.x,event.button.y)) return true;
+        break;
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+        if (event.key.key==SDLK_F4 && (event.key.mod&SDL_KMOD_ALT)) return false;
+        if (event.key.key==SDLK_F10) {
+            if (event.key.down && !event.key.repeat) TrialOnlineGuideSetOpen(!TrialOnlineGuideOpen());
+            return true;
+        }
+        if (TrialOnlineGuideOpen() && event.key.key==SDLK_ESCAPE && event.key.down && !event.key.repeat)
+            trial_online_guide_back=true;
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_TEXT_EDITING:
+        break;
+    default:
+        return false;
+    }
+    return TrialOnlineGuideOpen() || DarkwatchOnlineMenuVisible();
+}
+#else
 bool DarkwatchOnlineMessage(void* window,uint32_t message,uintptr_t wp,intptr_t lp,intptr_t* result) {
     if (TrialOnlineGuideHotkey(message,wp,lp)) { *result=0; return true; }
     if (TrialOnlineGuideOpen() || DarkwatchOnlineMenuVisible()) {
@@ -46,6 +85,7 @@ bool DarkwatchOnlineMessage(void* window,uint32_t message,uintptr_t wp,intptr_t 
     }
     return darkwatch::ControlsMessage(window,message,wp,lp,result);
 }
+#endif
 bool DarkwatchOnlinePad(int port,input::Pad& pad) {
     if (!TrialOnlineGuideOpen() && !DarkwatchOnlineMenuVisible()) {
         if(port<0 || port>=4 || !guide_release_gate[port]) return false;
@@ -72,7 +112,7 @@ static void GuidePadNavigation(bool open) {
         return;
     }
     was_open=true;
-    // The Win32 ImGui backend has controller navigation disabled. Poll without
+    // The platform ImGui backend has controller navigation disabled. Poll without
     // title callbacks to avoid recursion, and combine local Guide navigation.
     input::Pad combined{};
     if(io.AppFocusLost) ready.fill(false);
@@ -106,4 +146,8 @@ void DarkwatchOnlineNotificationsDraw() {
     }
     GuidePadNavigation(open);
     TrialOnlineGuideUi(); TrialXrevivePopupsUi();
+#ifdef DARKWATCH_NATIVE_LINUX
+    // The native menu (and its pointer pass) is suspended while the Guide owns input.
+    if(TrialOnlineGuideOpen()&&!ImGui::GetIO().AppFocusLost)darkwatch::DrawMenuCursor();
+#endif
 }

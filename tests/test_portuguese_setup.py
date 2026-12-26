@@ -142,6 +142,59 @@ class PortugueseSetupTests(unittest.TestCase):
         self.request.assert_not_called()
         self.assertTrue(f.backend.text_valid(self.current, "ru"))
 
+    def test_offline_russian_bin_verified_before_reinstall_or_selection(self):
+        f = self.fixture
+        self.install()
+        source = f.root / "Русский текст" / "language_text.bin"
+        source.parent.mkdir()
+        data = self.ru[source.name]
+        source.write_bytes(data)
+        result = f.backend.install_russian(source)
+        self.assertEqual(result["language"], "pt-BR")
+        self.assertTrue(result["russian_installed"])
+        self.assertEqual(source.read_bytes(), data)
+        self.assertEqual((self.current / "language/ru" / source.name).read_bytes(), data)
+        f.backend.set_language("ru")
+        before = f.snapshot(f.install)
+        for path, contents in ((source, data[:-1]), (source, b"X" + data[1:]),
+                               (self.archive, self.body + b"bad"), (self.archive, data)):
+            with self.subTest(name=path.name, size=len(contents)):
+                path.write_bytes(contents)
+                with self.assertRaisesRegex(ValueError, "official Russian translation"):
+                    f.backend.install_russian(path)
+                self.assertEqual(f.snapshot(f.install), before)
+        source.write_bytes(data)
+        self.assertEqual(f.backend.install_russian(source)["language"], "ru")
+        self.assertEqual(f.snapshot(f.install), before)
+        self.assertFalse(list((self.current / "language").glob(".russian-stage-*")))
+        self.request.assert_not_called()
+
+    def test_offline_russian_bin_cancel_and_commit_error_restore_previous_files(self):
+        f = self.fixture
+        source = f.root / "language_text.bin"
+        source.write_bytes(self.ru[source.name])
+        target = self.current / "language/ru"
+        target.mkdir(parents=True)
+        (target / source.name).write_bytes(b"old translation")
+        (target / "user.txt").write_text("keep me")
+        before = f.snapshot(f.install)
+        def cancel(event, message, **fields):
+            if message == "Installing Russian resources":
+                raise setup.Cancelled("cancelled")
+        with patch.object(f.backend, "notify", side_effect=cancel), self.assertRaises(setup.Cancelled):
+            f.backend.install_russian(source)
+        self.assertEqual(f.snapshot(f.install), before)
+        replace = language_pack.os.replace
+        def fail_commit(src, dest):
+            if dest == target and not src.name.endswith("-previous"):
+                raise OSError("simulated rename error")
+            return replace(src, dest)
+        with patch.object(language_pack.os, "replace", side_effect=fail_commit), self.assertRaisesRegex(OSError, "simulated rename"):
+            f.backend.install_russian(source)
+        self.assertEqual(f.snapshot(f.install), before)
+        self.assertFalse(list(target.parent.glob(".russian-stage-*")))
+        self.request.assert_not_called()
+
     def test_russian_damage_and_optional_spanish_are_independent(self):
         f = self.fixture
         self.install(spanish=True)

@@ -32,6 +32,18 @@ static std::string LobbyMapTitle(const std::string& label) {
     return title;
 }
 
+static std::string LobbyRules(const darkwatch::lobby::Config& config) {
+    using darkwatch::language::Text;
+    if (!config.mode)
+        return std::string(Text("DIFFICULTY")) + ": " + Text(darkwatch::lobby::difficulties[config.difficulty]);
+    auto limit = [](uint32_t value) { return value == ~0u ? std::string(Text("UNLIMITED")) : std::to_string(value); };
+    // The game's menu typeface has a hyphen but no slash glyph.
+    const char* separator = " - ";
+    auto rules = std::string(Text(darkwatch::lobby::modes[config.mode])) + separator + limit(config.time);
+    if (config.time != ~0u) rules += std::string(" ") + Text("MIN");
+    return rules + separator + limit(config.score);
+}
+
 bool DarkwatchOnlineMenuVisible() { return darkwatch::system_link::menu_visible.load(); }
 void DarkwatchOnlineMenuDraw() {
     using namespace darkwatch::system_link;
@@ -74,8 +86,11 @@ void DarkwatchOnlineMenuDraw() {
     const ImVec2 origin{(size.x-700*scale)/2,(size.y-460*scale)/2};
     ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(size);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
+    // The row handler above owns keyboard and pad selection. ImGui's parallel
+    // focus can still point to Leave after Join changes into the guest lobby.
     ImGui::Begin("Online Multiplayer Setup",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
-        ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoScrollWithMouse);
+        ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoScrollWithMouse|
+        ImGuiWindowFlags_NoNavInputs);
     auto* draw=ImGui::GetWindowDrawList();
     draw->AddRectFilled({0,0},size,IM_COL32(0,0,0,170));
     const auto fonts=darkwatch::skin::Select(darkwatch::view::Snapshot().hd_ui);
@@ -133,10 +148,7 @@ void DarkwatchOnlineMenuDraw() {
                 std::string map=config.level;
                 for(const auto& entry:settings.maps)if(entry.key==config.level&&!entry.label.empty()){map=LobbyMapTitle(entry.label);break;}
                 text(map.empty()?Text("WAITING FOR MATCH SETTINGS"):map.c_str(),origin.y+148*scale,16*scale,550*scale);
-                auto limit=[](uint32_t value){return value==~0u?std::string(Text("UNLIMITED")):std::to_string(value);};
-                const std::string rules=config.mode?std::string(Text(darkwatch::lobby::modes[config.mode]))+" / "+limit(config.time)+
-                    (config.time==~0u?std::string{}:std::string(" ")+Text("MIN"))+" / "+limit(config.score):
-                    std::string(Text("DIFFICULTY"))+": "+Text(darkwatch::lobby::difficulties[config.difficulty]);
+                const auto rules=LobbyRules(config);
                 text(rules.c_str(),origin.y+172*scale,14*scale,550*scale);
                 if(characters&&button(character_label())&&!settings.locked){
                     auto choices=darkwatch::settings::characters();choices[0]=darkwatch::settings::Character((unsigned(choices[0])+1)%darkwatch::settings::kCharacterCount);

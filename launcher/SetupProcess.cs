@@ -190,6 +190,7 @@ namespace DarkwatchDarkerEdition
             if (!File.Exists(python) || !File.Exists(backend))
                 throw new IOException("Launcher files are missing. Extract the complete Darker Edition package and try again.");
             string args = "-B " + Quote(backend) + " --package " + Quote(package) + " --install-root " + Quote(installRoot) + " " + action;
+            if (action == "--install-russian" && argument != null) args += " --russian-archive";
             if (argument != null) args += " " + Quote(argument);
             if (contentProfile != null) {
                 if ((action != "--use-iso" && action != "--import-iso" && action != "--import-game-files") || (contentProfile != "original" && contentProfile != "enhanced"))

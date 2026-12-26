@@ -1,6 +1,12 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#ifdef DARKWATCH_NATIVE_LINUX
+#include <SDL3/SDL.h>
+// Persisted keyboard bindings use the same identifiers on both platforms.
+static constexpr int VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28;
+#else
 #include <windows.h>
+#endif
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
@@ -552,8 +558,13 @@ void PadNavigation() {
                 g_characters ? "Characters" : g_audio ? "Audio" : g_cheats ? "Cheats" : g_controls ? "Controls" : "Graphics");
             if (window && window->WasActive) ImGui::FocusWindow(window, ImGuiFocusRequestFlags_RestoreFocusedChild);
         }
+#if IMGUI_VERSION_NUM >= 19140
+        GImGui->NavCursorVisible = true;
+        GImGui->NavHighlightItemUnderNav = true;
+#else
         GImGui->NavDisableHighlight = false;
         GImGui->NavDisableMouseHover = true;
+#endif
     }
     // Pulse directions once per step instead of inheriting ImGui's fast
     // keyboard repeat. Keep A/B held for capture and confirmation.
@@ -1333,6 +1344,17 @@ void DarkwatchGraphicsWindow(void* window) {
     g_body = fonts.body; g_title = fonts.title;
     if (!g_body) { ImFontConfig font; font.SizePixels = 22; g_body = io.Fonts->AddFontDefault(&font); }
     if (!g_title) g_title = g_body;
+#ifdef DARKWATCH_NATIVE_LINUX
+    int count = 0;
+    const auto display = SDL_GetDisplayForWindow(static_cast<SDL_Window*>(window));
+    SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &count);
+    for (int i = 0; modes && i < count; ++i) {
+        const auto& mode = *modes[i];
+        if (mode.w >= 640 && mode.h >= 480 && mode.w <= 8192 && mode.h <= 8192)
+            g_modes.push_back({uint32_t(mode.w), uint32_t(mode.h)});
+    }
+    SDL_free(modes);
+#else
     MONITORINFOEXW monitor{}; monitor.cbSize = sizeof(monitor);
     if (GetMonitorInfoW(MonitorFromWindow(static_cast<HWND>(window), MONITOR_DEFAULTTOPRIMARY), &monitor)) {
         DEVMODEW mode{}; mode.dmSize = sizeof(mode);
@@ -1341,6 +1363,7 @@ void DarkwatchGraphicsWindow(void* window) {
                 mode.dmPelsWidth <= 8192 && mode.dmPelsHeight <= 8192)
                 g_modes.push_back({mode.dmPelsWidth, mode.dmPelsHeight});
     }
+#endif
     g_modes.push_back(app::Desktop());
     std::sort(g_modes.begin(), g_modes.end(), [](auto a, auto b) {return a.width == b.width ? a.height < b.height : a.width < b.width;});
     g_modes.erase(std::unique(g_modes.begin(), g_modes.end(), [](auto a, auto b) {return a.width == b.width && a.height == b.height;}), g_modes.end());
@@ -1712,7 +1735,11 @@ void DarkwatchGraphicsUi(double fps) {
         ImGui::SetCursorPos({180 * scale, 285 * scale});
         if (g_quit_ready && !ready_before) {
             ImGui::SetKeyboardFocusHere();
+#if IMGUI_VERSION_NUM >= 19140
+            GImGui->NavCursorVisible = true;
+#else
             GImGui->NavDisableHighlight = false;
+#endif
         }
         const bool cancel = MenuButton("CANCEL", {210 * scale, 39 * scale});
         ImGui::SameLine(430 * scale);
