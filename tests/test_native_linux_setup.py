@@ -20,6 +20,26 @@ from native_linux import native_setup as setup, payload
 
 
 class NativeSetupTests(unittest.TestCase):
+    def test_check_updates_selects_appimage_without_game_or_data_directory(self):
+        page = "https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v1.0.0"
+        for status in ("available", "current", "unavailable"):
+            response = dict(status=status, message=status, release_url=page)
+            with self.subTest(status=status), patch.dict(os.environ, {}, clear=True), \
+                    patch("release_check.check", return_value=response) as check, \
+                    patch.object(setup, "data_directory", side_effect=AssertionError("touched storage")), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(setup.main(["--check-updates"]), 0)
+                check.assert_called_once_with(setup.PACKAGE_VERSION, "appimage")
+                self.assertEqual(output.getvalue().splitlines(), [page, status] if status == "available" else [status])
+
+    def test_managed_check_does_not_contact_gitlab(self):
+        for env in ({"RECOMPLAUNCHER": "1"}, {"RECOMPLAUNCHER_DATA": str(self.root)}):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True), \
+                    patch("release_check.check") as check, contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(setup.main(["--check-updates"]), 0)
+                check.assert_not_called()
+                self.assertIn("RecompLauncher", output.getvalue())
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="native setup ")
         self.addCleanup(directory.cleanup)
@@ -171,8 +191,11 @@ class NativeSetupTests(unittest.TestCase):
     def test_manifest_and_existing_profile(self):
         sources = payload.sources()
         self.assertTrue(all(path.is_file() for path in sources.values()))
+        self.assertIn("support/managed_saves.py", sources)
         manifest = json.loads(sources["recomplauncher.json"].read_text())
         self.assertEqual(manifest["start"]["program"], manifest["prepare"]["program"])
+        self.assertNotIn("repo", manifest)
+        self.assertEqual(manifest["start"]["args"], ["--play"])
         self.assertEqual(manifest["start"]["opens"], "game")
         self.assertIn("--game={input:game}", manifest["prepare"]["args"])
         self.assertIn({"type": "folder"}, manifest["inputs"][0]["formats"])
@@ -493,10 +516,14 @@ class NativeSetupTests(unittest.TestCase):
         launcher = setup.SUPPORT.parent / "game/darkwatch_launcher"
         default = str(self.base / setup.DATA_NAME)
         execute.assert_called_once_with(launcher, [str(launcher), str(setup.SUPPORT.parent), default, default, "new", "original"])
+        restored = self.root / "hdd/E/E/UDATA/43430016/save.bin"
+        restored.parent.mkdir(parents=True)
+        restored.write_bytes(b"restored")
         with patch.object(setup, "play") as play, patch.dict(os.environ, {
                 "RECOMPLAUNCHER": "1", "RECOMPLAUNCHER_DATA": str(self.base / "Managed data")}):
             self.assertEqual(setup.main([]), 0)
             self.assertEqual(play.call_args.args[0], self.root)
+            self.assertEqual((self.root / "hdd/E/UDATA/43430016/save.bin").read_bytes(), b"restored")
 
     @unittest.skipUnless(sys.platform == "linux", "Native launcher and flock")
     def test_russian_offline_files_and_download_share_the_verified_install(self):

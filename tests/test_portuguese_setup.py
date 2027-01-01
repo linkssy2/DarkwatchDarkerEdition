@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import test_launcher_setup as fixture
+from test_release_check import COMMIT, REPO
 from test_release_download import Response
 
 setup = fixture.setup
@@ -35,8 +36,8 @@ class PortugueseSetupTests(unittest.TestCase):
         self.archive = f.root / "Russian translation.zip"
         f.voice_bundle(self.archive, self.ru)
         self.body = self.archive.read_bytes()
-        self.url = ("https://github.com/linkssy2/DarkwatchDarkerEdition/releases/download/v0.9.0/"
-                    "Darkwatch-Darker-Edition-0.9.0-Russian-Translation.zip")
+        self.url = (f"{REPO}/-/raw/{COMMIT}/v0.9.2/"
+                    "Darkwatch-Darker-Edition-0.9.2-Russian-Translation.zip?inline=false")
         transport = patch("urllib.request.build_opener")
         self.request = transport.start().return_value.open
         self.addCleanup(transport.stop)

@@ -16,7 +16,7 @@ REFERENCE = REPO.parent / 'Urban Chaos Riot Response Recompiled'
 PYTHON = REFERENCE / '.tools/python'
 VS = Path('C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools')
 CRT = VS / 'VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT'
-VERSION = '0.9.2'
+VERSION = '0.9.4'
 RELEASE_PROFILE = {'name': 'release-candidate', 'diagnostics': False, 'strict_assets': True}
 PRIVATE_PROFILE = {'name': 'private-online-test', 'diagnostics': True, 'strict_assets': True}
 LAUNCHER = 'Darkwatch Darker Edition.exe'
@@ -47,7 +47,7 @@ Successful installs and updates remove superseded version folders. Unique older
 saves, settings, add-ons and unknown files are kept under GameData/preserved-user-data.
 Failed or cancelled installations keep the previous working version.
 
-Darkwatch: Darker Edition - 0.9.2
+Darkwatch: Darker Edition - 0.9.4
 
 Community credits
 @Xarishark contributed RecompLauncher XISO support and metadata (PR #80).
@@ -57,6 +57,13 @@ look, Coyote controls and hit markers. The patch headers credit Claude.
 @shadowcla02 suggested field of view in degrees (#77).
 NeroNight reported the Showdown Animatic unlock issue. This update includes
 selected XboxXBERecomp fixes from TGP482 and Joshhhuaaa.
+
+STANDALONE UPDATES
+For 0.9.2 and earlier, download the Windows ZIP once from
+https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases
+Close the game and launcher, back up GameData and extract the entire ZIP over
+your standalone 0.9.x folder. Keep GameData and assets. Future standalone
+Windows updates check GitHub and GitLab. Follow the special steps for 0.8.2 below.
 
 UPDATING FROM 0.8.2
 The 0.8.2 built-in updater cannot accept the new RecompLauncher files. Close the
@@ -78,11 +85,11 @@ Unlock Concept Art shows all entries in Extras without changing your profile.
 Online play and split-screen versus have no Cheats menu.
 Keep using the existing separate 0.7 HD texture pack; no new pack or
 reinstallation is needed for this update. Older HD packs remain compatible
-but have less coverage. Full release notes are on the GitHub release page.
+but have less coverage. Full release notes are on the GitLab release page.
 
 Extract the entire ZIP into a new folder, then open Darkwatch Darker Edition.exe.
 Keep both EXEs and the payload folder together; do not run them inside the ZIP.
-The launcher checks GitHub for a newer release in the background. Check for
+The launcher checks GitHub and GitLab for a newer release in the background. Check for
 Updates retries the check; Install Update downloads a newer Windows release when
 clicked. The verified package replaces the required files in this same folder,
 then the launcher restarts and updates the installed runtime/content. Saves,
@@ -239,7 +246,7 @@ translation does not provide Portuguese dubbing or translated movie pictures.
 The optional text is included; no additional disc is needed beyond your Xbox
 installation. Your English and Spanish choices remain available.
 For Russian text and subtitles, use Manage > Download and Install Russian.
-The launcher downloads the separate translation ZIP from GitHub and verifies it.
+The launcher downloads the separate translation ZIP from GitLab and verifies it.
 For offline installation select the official ZIP or its language_text.bin
 with the Russian file button. You do not need to edit the game folders.
 Select Русский in Game Language. You can play offline after installation.
@@ -314,6 +321,7 @@ def sources(private_online=False):
         'recomplauncher.py': HERE / 'recomplauncher.py',
         'payload/setup_backend.py': HERE / 'setup_backend.py',
         'payload/release_check.py': HERE / 'release_check.py',
+        'payload/managed_saves.py': HERE / 'managed_saves.py',
         'payload/release_download.py': HERE / 'release_download.py',
         'payload/release_update.py': HERE / 'release_update.py',
         'payload/installed_source.py': HERE / 'installed_source.py',
@@ -587,7 +595,7 @@ def assemble(output, private_online=False):
     files = {name: sha(output / name) for name in set(plan) | set(GENERATED)}
     audit(output, files, disc_hashes(output))
     if private_online:
-        note = ('0.9.2 ONLINE CO-OP TEST CANDIDATE - NOT A PUBLIC RELEASE\n\n'
+        note = ('0.9.4 ONLINE CO-OP TEST CANDIDATE - NOT A PUBLIC RELEASE\n\n'
                 'ONLINE PLAY IS EARLY / EXPERIMENTAL AND STILL HAS KNOWN ISSUES.\n'
                 'Expect bugs and synchronization problems; online campaign play is not yet reliable.\n\n'
                 'Online setup is integrated into Multiplayer > Online Co-op or Online Multiplayer.\n'

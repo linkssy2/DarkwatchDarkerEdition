@@ -12,6 +12,11 @@ import package_native_linux as package
 
 
 class NativePackageTests(unittest.TestCase):
+    def test_launcher_checks_for_updates_from_the_packaged_version(self):
+        native_setup = package.payload.sources()["support/native_setup.py"].read_text(encoding="utf-8")
+        self.assertIn(f'PACKAGE_VERSION = "{package.VERSION}"', native_setup)
+        self.assertIn(f"Native Linux {package.VERSION}", package.README)
+
     def test_no_retail_bytes_or_windows_executables(self):
         originals = {hashlib.sha256(b"original").hexdigest()}
         for name, data in (("support/changed.dat", b"original"), ("support/game.bin", b"XBEH"),

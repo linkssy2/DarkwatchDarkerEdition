@@ -83,7 +83,7 @@ The public source is therefore not yet a one-command clean-machine packager.
 After provisioning and a successful release runtime build:
 
 ```powershell
-./scripts/build-launcher.ps1 -Output 'C:/build-output/Darkwatch-0.9.2'
+./scripts/build-launcher.ps1 -Output 'C:/build-output/Darkwatch-0.9.4'
 ```
 
 The output directory must not already exist. The script builds both launcher
@@ -94,7 +94,7 @@ when the player supplies their disc. Keep all package files together.
 
 ## Native Linux x86-64
 
-The 0.9.2 launcher, game and HD UI builder run natively. To reproduce this
+The 0.9.4 launcher, game and HD UI builder run natively. To reproduce this
 build, first complete the Windows runtime build above. Make its project tree
 available under Linux, including `game_files/`, the matching
 `build/xbexbe-release/build-manifest.json`, `xbexbe/generated/game/`, SDK
@@ -140,7 +140,7 @@ SHA-256 pins. Use a new destination directory for every run.
 ```sh
 python3 -B scripts/package_native_linux.py \
   --appimage-deps "$HOME/darkwatch-native/deps" \
-  --destination "$HOME/darkwatch-native/package-0.9.2"
+  --destination "$HOME/darkwatch-native/package-0.9.4"
 ```
 
 Verify `audit.json` against the resulting `Darkwatch-Linux-x64.AppImage`.
@@ -164,6 +164,12 @@ or verification. The launcher reads it from
 
 ## Tests
 
+For isolated launcher tests from a clean checkout, provision the Linux TOML
+dependency first. The native bootstrap step above checks out the pinned
+`hukkin/tomli` commit from `dependencies.lock.json` at
+`third_party/tomli-linux/`. The native payload checks require its license
+and Python sources even when the tests run on Windows.
+
 The selected public tests use synthetic discs, host protocols and controlled
 input state. They do not start Darkwatch or require a private gameplay capture.
 From a developer shell with the native compiler on `PATH`:
@@ -185,13 +191,43 @@ function bodies or captured shader data are deliberately omitted. The public
 suite does not establish full campaign fidelity, physical controller behavior,
 or complete shader coverage.
 
+## Publishing matching updates
+
+Use the same audited source, tag, filenames and artifact bytes on both
+hosts. GitHub assets must be attached to a published stable release in
+`linkssy2/DarkwatchDarkerEdition` with the size and SHA-256 digest
+available through the releases API. Check the GitLab asset links separately.
+The standalone Windows launcher can retry interrupted transfers on the
+other host only for matching releases. Linux opens the corresponding
+release page. Test host failures with `tests/test_dual_release.py`.
+
+For managed installations, include the platform-specific RecompLauncher
+profile and `managed_saves.py`. Omit the optional `repo` field so either
+listing can use the profile. Test managed setup, Play, settings and backups
+separately from standalone updates.
+
+### GitLab assets
+
+Use a stable version tag such as `v0.9.4` on the source commit. Store the
+player files in Git LFS under that tag's folder on the `release-assets`
+branch. For each release link, use the exact filename as the link name and
+pin its URL to the full asset commit. The Windows name is
+`Darkwatch-Darker-Edition-0.9.4-Windows-x64.zip` for this release.
+The native Linux name stays `Darkwatch-Linux-x64.AppImage`.
+
+The standalone check reads the public releases of project `90892739`.
+For newer releases it reads the Git LFS pointer from the same commit
+to obtain the expected file size and SHA-256. A moving branch URL, a
+different project, or a mismatched version directory will fail validation.
+Confirm the links work without authentication before announcing an update.
+
 ## Russian text and subtitles
 
 Both player packages include `launcher/russian-catalog.json`. The launcher
 can fetch the separate Russian translation or verify an offline ZIP or BIN. To publish the text,
 attach the exact bytes of `launcher/russian-text.zip` under the asset name
 specified by the catalog. This ZIP stays in the developer source for rebuilds.
-When changing the translation, assign a new PACK_VERSION in the compiler.
+When changing the translation, set PACK_VERSION and PACK_COMMIT in the compiler.
 The catalog pins the URL, size and SHA-256 of the matching release asset.
 The game builds Cyrillic glyphs from the player's font artwork. English
 speech and text embedded in movies remain unchanged.

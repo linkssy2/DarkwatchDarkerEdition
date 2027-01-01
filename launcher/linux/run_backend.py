@@ -242,7 +242,7 @@ def run_interactive(root, arguments):
                 index = arguments.index("--language")
                 arguments = arguments[:index] + ["--set-language", "es" if choice == 6 else "en"] + arguments[index + 1:]
             if "--install-russian" in arguments:
-                notify("Press OK to download and install Russian text and subtitles from GitHub. "
+                notify("Press OK to download and install Russian text and subtitles from GitLab. "
                        "Voices stay in English. Choose Русский after installation.")
             if any(arg.partition("=")[0] in ("--import-game-files", "--import-iso", "--use-iso", "--install-hd-textures", "--install-spanish", "--install-french", "--install-german", "--install-italian", "--update")
                    for arg in arguments):

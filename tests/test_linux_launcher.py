@@ -162,7 +162,7 @@ def check(version, platform):
     assert platform == "linux"
     return dict(status="available", current_version=version, latest_version="0.7",
                 message="Linux release 0.7 is available.",
-                release_url="https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.7")
+                release_url="https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v0.7")
 ''')
         with mock.patch.object(linux.subprocess, "Popen") as process:
             result = linux.check_releases(self.root)
@@ -226,7 +226,7 @@ def check(version, platform):
                 self.assertEqual(pending.get(timeout=2)["status"], "unavailable")
 
     def test_menu_release_notice_and_manual_check_only_show_results(self):
-        available = dict(status="available", message="New Linux release", release_url="https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.7")
+        available = dict(status="available", message="New Linux release", release_url="https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v0.7")
         pending = queue.Queue()
         pending.put(available)
         with mock.patch.object(linux.sys, "platform", "linux"), \
@@ -1072,7 +1072,7 @@ def check(version, platform):
         with mock.patch.object(adapter.importlib, "import_module", return_value=backend), \
              mock.patch.object(adapter, "notify") as notify:
             self.assertEqual(adapter.run_interactive(self.root, ["--install-russian"]), 1)
-        self.assertIn("GitHub", notify.call_args_list[0].args[0])
+        self.assertIn("GitLab", notify.call_args_list[0].args[0])
         self.assertIn("./Darkwatch.sh --install-russian", notify.call_args.args[0])
 
     def test_cli_calls_only_requested_action_and_returns_failure(self):

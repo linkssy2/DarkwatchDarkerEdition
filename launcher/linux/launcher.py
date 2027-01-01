@@ -461,7 +461,7 @@ def download_russian(root, archive, output, check_cancel):
         def progress(event, message, percent):
             output(f"{percent}%  Downloading the Russian translation...")
 
-        output("Downloading the Russian translation from GitHub...")
+        output("Downloading the Russian translation from GitLab...")
         release_download.download(catalog["download"], archive, progress, check_cancel)
         check_cancel()
     except (OSError, HTTPException, ValueError, KeyError, TypeError, ImportError) as error:
@@ -661,7 +661,7 @@ def main(argv=None):
     actions.add_argument("--set-skip-intro", choices=("on", "off"))
     actions.add_argument("--use-installation", type=Path, metavar="FOLDER", help="reuse existing game data in place")
     actions.add_argument("--update", action="store_true", help="update installed game data without importing the ISO again")
-    actions.add_argument("--check-updates", action="store_true", help="check GitHub for a newer Linux release without installing it")
+    actions.add_argument("--check-updates", action="store_true", help="check GitLab for a newer Linux release without installing it")
     actions.add_argument("--download-update", action="store_true", help="download and install the latest Linux launcher in this folder")
     actions.add_argument("--verify", action="store_true")
     actions.add_argument("--play", action="store_true")

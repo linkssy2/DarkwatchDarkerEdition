@@ -237,7 +237,7 @@ class SteamSetupTests(unittest.TestCase):
             if status != "pending":
                 pending.put(dict(status=status, message="New Linux release"))
             release = SimpleNamespace(start_release_check=mock.Mock(return_value=pending),
-                                      release_text=mock.Mock(return_value="New Linux release\nhttps://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.7"))
+                                      release_text=mock.Mock(return_value="New Linux release\nhttps://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v0.7"))
             backend = self.worker([dict(event="result", message="Started", pid=123)])
             state = iter([True, False])
             def still_running():
@@ -252,7 +252,7 @@ class SteamSetupTests(unittest.TestCase):
             self.assertEqual(backend.game_running.call_count, 2)
             self.assertEqual(len(dialogs), 1 if status == "available" else 0)
             if dialogs:
-                self.assertIn("https://github.com/", dialogs[0].args[0])
+                self.assertIn("https://gitlab.com/", dialogs[0].args[0])
             self.assertFalse((self.root / adapter.ERROR_FILE).exists())
 
     def test_update_and_attach_forward_to_shared_backend_without_import_or_play(self):

@@ -1,7 +1,6 @@
 {
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
-  "repo": "linkssy2/DarkwatchDarkerEdition",
   "inputs": [
     {
       "id": "game",
@@ -84,7 +83,7 @@
     ]
   },
   "saves": [
-    "{data}/GameData/versions/00000000000000000000000000000066/hdd",
+    "{data}/GameData/versions/00000000000000000000000000000066/hdd/E",
     "{data}/GameData/versions/00000000000000000000000000000066/darkwatch_xbe_settings.toml"
   ],
   "config": [
@@ -171,7 +170,7 @@
     ],
     "game": [
       {
-        "path": "{data}/GameData"
+        "path": "{data}/GameData/versions/00000000000000000000000000000066/assets"
       }
     ]
   }

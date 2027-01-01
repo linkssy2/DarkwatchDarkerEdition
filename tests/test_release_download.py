@@ -17,7 +17,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'launcher'), str(ROOT / 'tools')]
 import release_download as staging
-from test_release_check import release
+from test_release_check import API, COMMIT, PROJECT_API, pointer, release
 
 
 def sha(data):
@@ -112,22 +112,43 @@ class StagingTests(unittest.TestCase):
 
     def stage(self, body, platform='windows', fields=None, response_fields=None, cancel=lambda: None):
         candidate = release('v0.7', (platform,))
-        candidate['assets'][0].update(size=len(body), digest='sha256:' + sha(body))
         info = staging.release_check.select_release([candidate], '0.6', platform)
+        info.update(asset_size=len(body), asset_digest='sha256:' + sha(body))
         info.update(fields or {})
         response = Response(body, info['asset_url'], **(response_fields or {}))
         opener = Mock()
         opener.open.return_value = response
         with patch.object(staging.release_check, 'check', return_value=info) as check, \
-                patch.object(staging.urllib.request, 'build_opener', return_value=opener):
+                patch.object(staging.urllib.request, 'build_opener', return_value=opener) as build:
             result = staging.prepare('0.6', platform, self.scratch,
                                      lambda event, message, **fields: self.events.append((event, message, fields)), cancel)
         check.assert_called_once_with('0.6', platform)
         request = opener.open.call_args.args[0]
         self.assertEqual(request.full_url, info['asset_url'])
+        self.assertIsNone(build.call_args.args[0].redirect_request(request, None, 302, 'Found', {}, request.full_url))
         self.assertEqual(opener.open.call_args.kwargs['timeout'], 30)
         self.assertNotIn('authorization', {name.lower() for name, value in request.header_items()})
         return result
+
+    def test_gitlab_release_and_lfs_pointer_verify_the_actual_zip_before_extraction(self):
+        body = archive_bytes()
+        candidate = release('v0.7', ('windows',))
+        asset = candidate['assets']['links'][0]
+        file_api = f"{PROJECT_API}/repository/files/v0.7%2F{asset['name']}/raw?ref={COMMIT}&lfs=false"
+        opener = Mock()
+        opener.open.side_effect = [
+            Response(json.dumps([candidate]).encode(), API),
+            Response(pointer(len(body), sha(body)), file_api),
+            Response(body, asset['url'], headers={}),
+        ]
+        query = staging.release_check.query
+        with patch.object(staging.release_check, 'query', lambda host, *args: query(host, *args) if host == 'GitLab' else None), \
+                patch.object(staging.urllib.request, 'build_opener', return_value=opener):
+            result = staging.prepare('0.6', 'windows', self.scratch, Mock(), Mock())
+        self.assertEqual([call.args[0].full_url for call in opener.open.call_args_list],
+                         [API, file_api, asset['url']])
+        self.assertEqual(result['asset_sha256'], sha(body))
+        self.assertTrue((self.scratch / 'new/package-manifest.json').is_file())
 
     def test_windows_direct_and_exact_version_prefix_are_verified(self):
         for prefixed in (False, True):
@@ -152,7 +173,7 @@ class StagingTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE((root / 'Darkwatch.sh').stat().st_mode), 0o755)
             self.assertEqual(stat.S_IMODE((root / 'windows/Play Darkwatch.exe').stat().st_mode), 0o644)
 
-    def test_bad_or_missing_github_digest_never_extracts(self):
+    def test_bad_or_missing_lfs_digest_never_extracts(self):
         body = archive_bytes()
         for digest in (None, '', 'md5:' + '0' * 32, 'sha256:' + '0' * 64):
             with self.subTest(digest=digest), tempfile.TemporaryDirectory(dir=self.scratch) as subdir:
@@ -187,17 +208,17 @@ class StagingTests(unittest.TestCase):
             self.stage(body, fields={'asset_url': 'https://evil.test/release.zip'})
         self.assertFalse((self.scratch / 'new').exists())
 
-    def test_redirects_allow_only_two_https_hosts(self):
-        handler = staging.ReleaseRedirect()
-        request = urllib.request.Request('https://github.com/fixture')
-        for url in ('http://github.com/file', 'https://github.com.evil.test/file',
-                    'https://github.com@evil.test/file', 'https://evil.test/file',
-                    'file:///tmp/file', 'https://release-assets.githubusercontent.com:444/file'):
+    def test_only_pinned_gitlab_release_downloads_are_trusted(self):
+        valid = release('v0.7')['assets']['links'][0]['url']
+        for url in (valid, valid.removesuffix('?inline=false')):
+            self.assertEqual(staging.trusted_url(url), url)
+        for url in (valid.replace('https:', 'http:'), valid.replace('gitlab.com', 'gitlab.com.evil.test'),
+                    valid.replace('gitlab.com', 'gitlab.com@evil.test'), valid.replace('/linkssy4/', '/other/'),
+                    valid.replace(COMMIT, 'main'), valid.replace('/v0.7/', '/v0.8/'),
+                    valid.replace('Windows-x64.zip', '../installer.exe'), valid + '&redirect=evil',
+                    valid + '#fragment', valid + '\n', 'file:///tmp/file', 'https://github.com/fixture'):
             with self.subTest(url=url), self.assertRaises(ValueError):
-                handler.redirect_request(request, None, 302, 'Found', {}, url)
-        for url in ('https://github.com/fixture', 'https://release-assets.githubusercontent.com/file?signed=token'):
-            redirected = handler.redirect_request(request, None, 302, 'Found', {}, url)
-            self.assertEqual(redirected.full_url, url)
+                staging.trusted_url(url)
 
     def test_paths_cannot_escape_or_contain_user_data(self):
         paths = ('../outside', '/outside', 'C:/outside', 'payload\\outside', 'payload/x:stream',

@@ -15,7 +15,21 @@ Thanks to [Xarishark](https://github.com/Xarishark) for the Windows manifest imp
 
 RecompLauncher owns updates for managed installations. Update the existing library entry to reuse its prepared files, settings and saves. If you still see the old version, refresh the catalog and check again.
 
-The managed version directory is `{data}/GameData/versions/00000000000000000000000000000066`. Both manifests register the `hdd` directory and `darkwatch_xbe_settings.toml` for backups. The settings editor exposes VSync, HD HUD and frame limit. Additional graphics and control settings are available in the game.
+Both profiles use the same save order. Relative to
+`{data}/GameData/versions/00000000000000000000000000000066`, the first slot
+backs up `hdd/E` and the second backs up `darkwatch_xbe_settings.toml`.
+The settings editor includes VSync, HD HUD and the frame limit.
+
+An older backup may restore a second `E` inside `hdd/E`. On managed setup or
+Play, the launcher moves missing saves into place. It keeps conflicting
+containers and any restored `partition0.img` account image in separate
+`hdd/preserved-restore-*` folders outside the save slot. Keep those folders
+until you have checked your profiles. Restored trees must be ordinary files
+and folders without symbolic links.
+
+Neither platform pins the optional `repo` field. This lets the same package
+work with either release listing. The manager controls updates when it
+starts the game. Standalone copies check GitHub and GitLab independently.
 
 The **Install location** option belongs to the standalone Linux launcher.
 For managed copies, set storage in RecompLauncher. The native launcher ignores
@@ -25,4 +39,8 @@ The 0.9.0 Linux Proton package and the new AppImage use different layouts. A man
 
 ## Verification
 
-The 0.9.1 Windows tests exercised the packaged manifest commands with a supported XISO and an unrelated Xbox image. On Linux, a private RecompLauncher feed exercised a clean installation and a managed upgrade from 0.9.0 through saved gameplay under WSL with software Vulkan.
+Check the manifest in each built package against the
+[RecompLauncher SDK](https://github.com/elripalda/RecompLauncher/blob/main/docs/ADD-SUPPORT.md).
+Exercise game input validation, direct Play, settings changes and save recovery
+with a disposable data folder. A local test cannot verify cloud sync or the
+public catalog score.

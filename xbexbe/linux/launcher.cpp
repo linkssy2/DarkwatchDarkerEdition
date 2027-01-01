@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "common/online_guide/rexliveless/fonts.inc"
 
@@ -37,9 +38,9 @@ void SDLCALL Selected(void*, const char* const* paths, int) {
 
 struct Job {
     SDL_Process* process{};
-    std::string pending, status;
+    std::string pending, status, releaseUrl;
     float progress{};
-    bool error{}, playing{}, preparing{};
+    bool error{}, playing{}, preparing{}, checking{};
 
     void Start(const std::string& script, std::vector<std::string> options) {
         std::vector<const char*> args{script.c_str()};
@@ -52,12 +53,14 @@ struct Job {
         process = SDL_CreateProcessWithProperties(props);
         SDL_DestroyProperties(props);
         playing = options.front() == "--play";
+        checking = options.front() == "--check-updates";
+        releaseUrl.clear();
         preparing = options.front() == "--prepare" || options.front() == "--verify" ||
                     options.front() == "--use-install" || options.front() == "--copy-install";
         progress = 0;
         pending.clear();
         error = !process;
-        status = error ? SDL_GetError() : "Starting...";
+        status = error ? SDL_GetError() : checking ? "Checking GitLab and GitHub..." : "Starting...";
     }
     void Read() {
         auto* pipe = SDL_GetProcessOutput(process);
@@ -70,7 +73,13 @@ struct Job {
                 auto line = pending.substr(0, end);
                 pending.erase(0, end + 1);
                 int start = 0;
-                if (std::sscanf(line.c_str(), "progress %f %n", &progress, &start) == 1 && start > 0)
+                constexpr std::string_view lab = "https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v";
+                constexpr std::string_view hub = "https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v";
+                const auto page = line.starts_with(hub) ? hub : lab;
+                if (checking && line.starts_with(page) && line.size() > page.size() && line.size() <= page.size() + 14 &&
+                    line.find_first_not_of("0123456789.", page.size()) == std::string::npos)
+                    releaseUrl = line;
+                else if (std::sscanf(line.c_str(), "progress %f %n", &progress, &start) == 1 && start > 0)
                     status = line.substr(start);
                 else if (!line.empty()) status = line.substr(0, 350);
             }
@@ -84,7 +93,12 @@ struct Job {
         SDL_DestroyProcess(process);
         process = nullptr;
         error = code != 0;
-        if (!error) status = preparing ? "Ready to play." : "Language selected.";
+        if (checking) {
+            if (error) {
+                releaseUrl.clear();
+                status = "Could not check for updates. Try again later.";
+            }
+        } else if (!error) status = preparing ? "Ready to play." : "Language selected.";
         else if (status.empty() || status == "Starting...") status = "Could not finish. Check the game files and try again.";
         return true;
     }
@@ -102,7 +116,7 @@ int main(int argc, char** argv) {
     enum class Picker { None, Game, Previous, Russian, Storage };
     Picker picker = Picker::None;
     bool running = true, migrating = false;
-    Job job;
+    Job job, updates;
     auto installRussian = [&](const char* file) { job.Start(script, {std::string("--install-russian=") + file}); };
     std::string path, previous;
     if (state == "repair") job.status = "Choose the original game files to repair this installation.";
@@ -186,6 +200,7 @@ int main(int argc, char** argv) {
                 SDL_free(event.user.data1);
             }
         }
+        if (updates.process) updates.Finished();
         if (job.process && job.Finished()) {
             if (job.playing) {
                 if (!job.error) break;
@@ -219,7 +234,16 @@ int main(int argc, char** argv) {
         ImGui::PushFont(title);
         ImGui::TextUnformatted("DARKWATCH");
         ImGui::PopFont();
+        ImGui::SameLine(width - 185);
+        ImGui::BeginDisabled(updates.process || job.process || picker != Picker::None);
+        if (updates.releaseUrl.empty()) {
+            if (ImGui::Button("Check for updates", {185, 34})) updates.Start(script, {"--check-updates"});
+        } else if (ImGui::Button("Open release page", {185, 34}) && !SDL_OpenURL(updates.releaseUrl.c_str())) {
+            updates.status = "Open this link in your browser: " + updates.releaseUrl;
+        }
+        ImGui::EndDisabled();
         ImGui::TextColored(ImColor(211, 87, 81), "D A R K E R   E D I T I O N");
+        if (!updates.status.empty()) ImGui::TextWrapped("%s", updates.status.c_str());
         ImGui::Separator();
         ImGui::Spacing();
         ImGui::BeginDisabled(picker != Picker::None || job.process);
@@ -362,6 +386,7 @@ int main(int argc, char** argv) {
         SDL_RenderPresent(renderer);
         SDL_Delay(24);
     }
+    if (updates.process) SDL_DestroyProcess(updates.process);
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

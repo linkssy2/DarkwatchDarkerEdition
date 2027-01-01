@@ -130,6 +130,27 @@ class ManagedSetupTests(unittest.TestCase):
         self.assertEqual(save.read_bytes(), b'restored backup')
         self.assertTrue(list((self.managed / 'preserved-user-data').glob('interrupted-*/incomplete.tmp')))
 
+    def test_restore_old_hdd_before_play_preserves_private_and_conflicting_files(self):
+        self.prepare(self.iso)
+        hdd = self.current() / 'hdd'
+        restored = hdd / 'E/E/UDATA/43430016'
+        active = hdd / 'E/UDATA/43430016'
+        for path, blob in ((active / '1/Profile 1', b'current'), (restored / '1/Profile 1', b'older'),
+                           (restored / '2/Profile 2', b'recovered'), (hdd / 'Partition0.img', b'private'),
+                           (hdd / 'E/Partition0.img', b'foreign')):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(blob)
+        with patch.object(fixture.setup.Setup, 'play') as play, patch.object(fixture.setup, 'game_running', return_value=False):
+            adapter.execute(fixture.setup, self.package, SimpleNamespace(prepare=False))
+            play.assert_called_once()
+        self.assertEqual((active / '1/Profile 1').read_bytes(), b'current')
+        self.assertEqual((active / '2/Profile 2').read_bytes(), b'recovered')
+        self.assertEqual((hdd / 'Partition0.img').read_bytes(), b'private')
+        self.assertFalse((hdd / 'E/Partition0.img').exists())
+        self.assertFalse((hdd / 'E/E').exists())
+        self.assertCountEqual([p.read_bytes() for p in hdd.glob('preserved-restore-*/**/*') if p.is_file()],
+                              [b'foreign', b'older'])
+
     def test_failure_does_not_leave_ready_marker(self):
         self.managed.mkdir(parents=True)
         marker = self.managed / 'recomplauncher-ready.json'
@@ -149,9 +170,15 @@ class ManagedSetupTests(unittest.TestCase):
 
     def test_manifest_stable_save_paths_and_opt_in(self):
         manifest = json.loads((fixture.ROOT / 'launcher/recomplauncher.json').read_text())
+        self.assertNotIn('repo', manifest)
+        self.assertEqual(manifest['start']['opens'], 'game')
+        self.assertEqual(manifest['start']['args'][-1], '--play')
+        self.assertEqual(manifest['folders']['game'][0]['path'],
+                         '{data}/GameData/versions/' + fixture.setup.MANAGED_VERSION + '/assets')
         self.assertFalse(manifest['prepare']['options'][0]['default'])
         self.assertTrue(next(i for i in manifest['inputs'] if i['id'] == 'hd_textures')['optional'])
         self.assertIn('--install-hd-textures={input:hd_textures}', manifest['prepare']['args'])
+        self.assertTrue(manifest['saves'][0].endswith('/hdd/E'))
         for name in manifest['saves']:
             self.assertIn(fixture.setup.MANAGED_VERSION, name)
         self.assertEqual(manifest['prepare']['program'], manifest['start']['program'])

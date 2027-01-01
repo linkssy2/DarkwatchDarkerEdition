@@ -117,7 +117,8 @@ manual updates below can also be completed with a file manager.
 
 ## Checking for new releases
 
-The launcher checks GitHub for a newer release that includes a Linux download.
+The launcher checks GitLab for a newer release that includes a Proton archive.
+The standalone native AppImage is a separate download and uses its own update check.
 Checks show the release page link and do not install anything automatically.
 Being offline does not prevent playing. In the native terminal menu, choose
 **Check / Install Updates → Download and Update** to download, verify and install the newer launcher in
@@ -152,7 +153,7 @@ same native command before playing again.
 If a future release changes the bundled Python runtime, this updater asks for
 a manual package update instead of replacing that runtime under Steam. Use the
 manual procedure below. **Update Installation** (`--update`) only applies files
-from the package already on disk; it does not download a release from GitHub.
+from the package already on disk; it does not download a release from GitLab.
 
 ## English / Español
 
@@ -428,7 +429,7 @@ movie; incompatible edits retain the original movie.
 ## Russian
 
 In Manage installation, choose Download and Install Russian, then Language and
-Русский. The launcher downloads the separate translation ZIP from GitHub and
+Русский. The launcher downloads the separate translation ZIP from GitLab and
 verifies it before installation. You can play offline afterward.
 You can also run the following commands with the game closed.
 

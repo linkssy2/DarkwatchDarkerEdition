@@ -30,6 +30,8 @@ def execute(backend, package, args):
     root.mkdir(parents=True, exist_ok=True)
     marker = backend.safe_path(root, "recomplauncher-ready.json")
     with backend.exclusive(root):
+        import managed_saves
+        managed_saves.recover(backend.safe_path(root, 'versions/' + backend.MANAGED_VERSION + '/hdd'))
         archive = getattr(args, "install_hd_textures", None)
         current = None
         if args.prepare:

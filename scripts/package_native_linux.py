@@ -21,7 +21,7 @@ from native_linux import payload
 PROGRAMS = ("Darkwatch.sh", "AppRun")
 GAME = ("darkwatch_xbe", "darkwatch_hd_ui_builder", "darkwatch_launcher")
 AUDIO = {"libFAudio.so.0": "libfaudio0", "libstb.so.0": "libstb0", "libSDL2-2.0.so.0": "libsdl2-2.0-0"}
-VERSION = "0.9.2"
+VERSION = "0.9.4"
 ARCHIVE = f"Darkwatch-Darker-Edition-{VERSION}-Linux-x64.tar.gz"
 IMAGE = "Darkwatch-Linux-x64.AppImage"
 # AppImage/type2-runtime, continuous build fedfad51acc2860b2916a1eef32ba4a500ff31ef.
@@ -44,7 +44,7 @@ Darkwatch: Darker Edition adapted the text, filled missing dialogue,
 corrected inconsistent terms and translated the PC menus.
 This optional translation includes text only.
 """
-README = """Darkwatch Darker Edition | Native Linux 0.9.2
+README = f"""Darkwatch Darker Edition | Native Linux {VERSION}
 
 Online multiplayer is early and experimental. Player Two hits, enemy deaths,
 ragdolls, events and cutscenes can fall out of sync. Back up your saves.
@@ -116,9 +116,14 @@ es, fr, it and de.
 
 Requires an x86-64 Linux desktop with Vulkan, Python 3.9+, libcurl.so.4,
 libcrypto.so.3, libpng16.so.16, zlib and the Ubuntu 22.04 C/C++ runtime or
-compatible versions. For standalone updates, close the game and replace
-the AppImage or extract the new archive into a new folder. Your data is
-stored separately. RecompLauncher manages its own updates.
+compatible versions.
+
+For standalone updates, choose Check for updates or run
+./Darkwatch-Linux-x64.AppImage --check-updates. If a newer version is
+available, open the release on GitHub or GitLab and download Darkwatch-Linux-x64.AppImage.
+Check it against SHA256SUMS.txt, close the game, replace the old AppImage
+and make the new file executable. Your saves and settings stay in the
+separate data folder. RecompLauncher manages its own updates.
 
 Built with XboxXBERecomp by TGP482 and the Linux Vulkan backend from
 https://github.com/digitalpigskin/XboxXBERecomp
@@ -225,7 +230,7 @@ def check_runtime(folder):
                     raise ValueError(f"Game did not resolve its local {library}\n{linked}")
     for exe in PROGRAMS:
         result = subprocess.check_output([folder / exe, "--help"], env=env, cwd="/", text=True, timeout=20)
-        if not all(option in result for option in ("--prepare", "--play", "--migrate-from", "--install-russian",
+        if not all(option in result for option in ("--prepare", "--play", "--check-updates", "--migrate-from", "--install-russian",
                 "--install-portuguese", "--install-disc-language", "--set-language", "--install-hd-textures")):
             raise ValueError(f"Invalid setup entry point {exe}")
 

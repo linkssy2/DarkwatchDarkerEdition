@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import runpy
 import shutil
 import stat
 import struct
@@ -75,7 +76,7 @@ class LauncherPackageTests(unittest.TestCase):
             smoke = subprocess.run([str(runtime / 'python.exe'), '-B', '-c',
                 "import release_check,ssl; context=ssl.create_default_context(); "
                 "assert context.check_hostname and context.verify_mode==ssl.CERT_REQUIRED; "
-                "assert 'api.github.com'.encode('idna')==b'api.github.com'"],
+                "assert release_check.API_URL.split('/')[2].encode('idna')==b'gitlab.com'"],
                 capture_output=True, text=True, timeout=15)
             self.assertEqual(smoke.returncode, 0, smoke.stderr)
             worker_test = payload / 'worker_test.py'
@@ -127,9 +128,10 @@ class LauncherPackageTests(unittest.TestCase):
         self.assertIn('DARKER EDITION   /   ' + version + '"',
                       (ROOT / 'launcher/MainWindow.xaml').read_text(encoding='utf-8'))
         self.assertIn('Darkwatch: Darker Edition - ' + version + '\n', package.GENERATED['README.txt'])
-        native = (ROOT / 'scripts/package_native_linux.py').read_text(encoding='utf-8')
-        self.assertIn('VERSION = "' + version + '"', native)
-        self.assertIn('Darkwatch Darker Edition | Native Linux ' + version + '\n', native)
+        with patch.object(sys, 'path', sys.path.copy()):
+            native = runpy.run_path(str(ROOT / 'scripts/package_native_linux.py'))
+        self.assertEqual(native['VERSION'], version)
+        self.assertEqual(native['README'].splitlines()[0], 'Darkwatch Darker Edition | Native Linux ' + version)
 
     def test_spanish_is_generated_from_own_disc_without_bundled_game_text(self):
         with patch.object(package, 'hd_sources', return_value={}):

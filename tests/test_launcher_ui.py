@@ -44,7 +44,7 @@ class ProtocolFixture {
             string release=Environment.GetEnvironmentVariable("DARKWATCH_UI_RELEASE_MODE")??"unavailable";
             if(release=="failure") {Console.Error.Write("Fixture network unavailable");return 1;}
             var json=new JavaScriptSerializer();
-            string url=release=="malicious"?"https://github.com/other/repo/releases/tag/v0.7":"https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.7";
+            string url=release=="malicious"?"https://gitlab.com/other/repo/-/releases/v0.7":"https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v0.7";
             Console.WriteLine("{\"event\":\"progress\",\"message\":\"Must not replace installation status\",\"percent\":2}");
             Console.WriteLine(json.Serialize(new { @event="release_check",status=release=="malicious"?"available":release,
                 current_version="0.6.1",latest_version="0.7",release_url=url,message="Fixture release state"}));
@@ -514,14 +514,14 @@ class LauncherUiHarness {
         Check((string)Field(l,"releaseStatus")=="available"&&(string)Element<Button>(l,"ReleaseButton").Content=="INSTALL UPDATE","Available release action missing");
         Check(Visible(l,"ReleaseButton")&&Visible(l,"ReleaseStatus"),"Available release is not discoverable from home");
         Check(Launcher.ValidReleaseUrl((string)Field(l,"releaseUrl"),"0.7"),"Valid official release URL rejected");
-        foreach(string invalid in new[]{"http://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.7",
-            "https://github.com.evil.example/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.7",
-            "https://github.com/other/DarkwatchDarkerEdition/releases/tag/v0.7",
-            "https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.7?download=1",
-            "https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.7\n",
-            "file:///C:/evil.exe","https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.8"})
+        foreach(string invalid in new[]{"http://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v0.7",
+            "https://gitlab.com.evil.example/linkssy4/darkwatch-darker-edition/-/releases/v0.7",
+            "https://gitlab.com/other/darkwatch-darker-edition/-/releases/v0.7",
+            "https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v0.7?download=1",
+            "https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v0.7\n",
+            "file:///C:/evil.exe","https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v0.8"})
             Check(!Launcher.ValidReleaseUrl(invalid,"0.7"),"Unsafe or mismatched release URL accepted");
-        Check(!Launcher.ValidReleaseUrl("https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v０.７","０.７"),"Unicode version accepted");
+        Check(!Launcher.ValidReleaseUrl("https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v０.７","０.７"),"Unicode version accepted");
         Manage(l);
         foreach(string mode in new[]{"unavailable","failure","malicious","current"}) {
             Environment.SetEnvironmentVariable("DARKWATCH_UI_RELEASE_MODE",mode);
@@ -749,7 +749,7 @@ class LauncherUiHarness {
         var local=Element<Button>(l,"RussianFileButton");
         Check(Visible(l,"RussianFileButton")&&local.IsEnabled&&((string)local.ToolTip).Contains("language_text.bin"),"Russian file import missing");
         Check(Visible(l,"RussianButton")&&download.IsEnabled,"Cannot install Russian");
-        Check((string)download.Content=="DOWNLOAD AND INSTALL RUSSIAN"&&((string)download.ToolTip).Contains("GitHub"),"Russian download is not disclosed");
+        Check((string)download.Content=="DOWNLOAD AND INSTALL RUSSIAN"&&((string)download.ToolTip).Contains("GitLab"),"Russian download is not disclosed");
         Check(!Element<ComboBoxItem>(l,"RussianChoice").IsEnabled,"Missing Russian is enabled");
         choice.SelectedIndex=6;
         Check(choice.SelectedIndex==0&&!(bool)Field(l,"busy"),"Missing Russian reached backend");

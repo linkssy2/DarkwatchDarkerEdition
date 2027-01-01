@@ -1,12 +1,12 @@
 """Download and verify an official release into a caller-owned, inactive stage."""
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import stat
 import tarfile
-import urllib.parse
 import urllib.request
 import zipfile
 import zlib
@@ -15,7 +15,7 @@ import intake
 import release_check
 
 CHUNK = 1024 * 1024
-MAX_DOWNLOAD = 2 * 1024 ** 3
+MAX_DOWNLOAD = release_check.MAX_DOWNLOAD
 MAX_UNPACKED = 4 * 1024 ** 3
 MAX_FILES = 10000
 MAX_MANIFEST = 8 * 1024 * 1024
@@ -28,20 +28,11 @@ MANAGED_WRAPPERS = ('recomplauncher.json', 'recomplauncher.py')
 
 
 def trusted_url(url):
-    if not isinstance(url, str):
-        raise ValueError('Invalid release download URL.')
-    parsed = urllib.parse.urlsplit(url)
-    if (url != url.strip() or any(ord(c) < 32 for c in url) or
-            parsed.scheme != 'https' or parsed.netloc not in ('github.com', 'release-assets.githubusercontent.com') or
-            parsed.fragment):
-        raise ValueError('Release download redirected outside the trusted HTTPS hosts.')
+    if isinstance(url, str) and url.startswith(release_check.GITHUB + '/'):
+        release_check.github_asset(url)
+        return url
+    release_check.asset_location(url)
     return url
-
-
-class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, fp, code, message, headers, new_url):
-        trusted_url(new_url)
-        return super().redirect_request(request, fp, code, message, headers, new_url)
 
 
 class BoundedZipReader:
@@ -80,38 +71,78 @@ def unique_object(pairs):
 
 
 def download(info, path, notify, cancel):
+    primary, mirror = trusted_url(info['asset_url']), info.get('mirror_url')
+    if mirror:
+        github, gitlab = (primary, mirror) if primary.startswith(release_check.GITHUB + '/') else (mirror, primary)
+        if release_check.github_asset(github) != release_check.asset_location(gitlab)[1:]:
+            raise ValueError('Update mirrors have different filenames or versions.')
+    try:
+        return transfer(info, primary, path, notify, cancel)
+    except InterruptedTransfer:
+        if not mirror:
+            raise
+    cancel()
+    notify('progress', 'Restarting the verified update from the other host...', percent=0)
+    return transfer(info, mirror, path, notify, cancel)
+
+
+class InterruptedTransfer(ValueError):
+    pass
+
+
+def transfer(info, url, path, notify, cancel):
     expected_size = info.get('asset_size')
     digest = info.get('asset_digest')
     if (type(expected_size) is not int or not 0 < expected_size <= MAX_DOWNLOAD or
             not isinstance(digest, str) or not re.fullmatch('sha256:[0-9a-f]{64}', digest)):
-        raise ValueError('GitHub has not supplied a supported size and SHA256 digest for this release.')
-    url = trusted_url(info['asset_url'])
+        raise ValueError('The release has no supported size and SHA256 digest for this release.')
+    github = url.startswith(release_check.GITHUB + '/')
     request = urllib.request.Request(url, headers={'User-Agent': 'Darkwatch-Darker-Edition-Updater',
                                                   'Accept-Encoding': 'identity'})
     hasher, count, last_percent = hashlib.sha256(), 0, -1
     cancel()
-    with urllib.request.build_opener(ReleaseRedirect()).open(request, timeout=30) as response:
-        trusted_url(response.geturl())
+    handler = release_check.GitHubRedirect() if github else release_check.NoRedirect()
+    try:
+        response = urllib.request.build_opener(handler).open(request, timeout=30)
+    except urllib.error.HTTPError as error:
+        if 300 <= error.code < 400:
+            raise ValueError('Unexpected release redirect.') from error
+        release_check.defer('GitHub' if github else 'GitLab', error.headers)
+        raise InterruptedTransfer('Update unavailable. Retry later.') from error
+    except (OSError, http.client.HTTPException) as error:
+        raise InterruptedTransfer('Update unavailable. Retry later.') from error
+    with response:
+        if response.geturl() != url and not (github and release_check.cdn(response.geturl())):
+            raise ValueError('Unexpected release download URL.')
         if response.status != 200:
             raise ValueError('The release download did not return a complete file.')
         length = response.headers.get('Content-Length')
         if length is not None and (not length.isdecimal() or int(length) != expected_size):
-            raise ValueError('The release download size differs from GitHub metadata.')
-        with path.open('xb') as sink:
-            while True:
-                cancel()
-                block = response.read(CHUNK)
-                if not block:
-                    break
-                count += len(block)
-                if count > expected_size:
-                    raise ValueError('Release download exceeds its declared size.')
-                sink.write(block)
-                hasher.update(block)
-                percent = int(65 * count / expected_size)
-                if percent != last_percent:
-                    notify('progress', 'Downloading the new release...', percent=percent)
-                    last_percent = percent
+            raise ValueError('The release download size differs from release metadata.')
+        try:
+            with path.open('xb') as sink:
+                while True:
+                    cancel()
+                    try:
+                        block = response.read(CHUNK)
+                    except (OSError, http.client.HTTPException) as error:
+                        raise InterruptedTransfer('Download interrupted. Retry later.') from error
+                    if not block:
+                        break
+                    count += len(block)
+                    if count > expected_size:
+                        raise ValueError('Release download exceeds its declared size.')
+                    sink.write(block)
+                    hasher.update(block)
+                    percent = int(65 * count / expected_size)
+                    if percent != last_percent:
+                        notify('progress', 'Downloading the new release...', percent=percent)
+                        last_percent = percent
+            if count < expected_size:
+                raise InterruptedTransfer('Download interrupted. Retry later.')
+        except InterruptedTransfer:
+            path.unlink()
+            raise
     if count != expected_size or hasher.hexdigest() != digest[7:]:
         raise ValueError('Release download is incomplete or failed its SHA256 check.')
     return hasher.hexdigest()

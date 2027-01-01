@@ -18,7 +18,7 @@ def sources():
     for name in (
         "supported-disc.json", "bonus_content.py", "content_profile.py", "campaign_network.py",
         "language_pack.py", "russian-catalog.json", "portuguese-catalog.json", "portuguese-text.zip",
-        "release_download.py", "release_check.py", "ps2_disc.py", "ps2_dialogue.py", "ps2_movies.py",
+        "managed_saves.py", "release_download.py", "release_check.py", "ps2_disc.py", "ps2_dialogue.py", "ps2_movies.py",
         "ps2_spanish.py", "ps2_text.py",
         "gameplay_hd.py", "gameplay-hd-catalog.json",
         "sewers_ramp.py", "player_corpses.py", "enemy_blood.py", "third_person_animation.py",

@@ -17,9 +17,9 @@ using Microsoft.Win32;
 #if !DIRECT_PLAY
 [assembly: AssemblyTitle("Darkwatch: Darker Edition")]
 [assembly: AssemblyProduct("Darkwatch: Darker Edition")]
-[assembly: AssemblyVersion("0.9.2.0")]
-[assembly: AssemblyFileVersion("0.9.2.0")]
-[assembly: AssemblyInformationalVersion("0.9.2")]
+[assembly: AssemblyVersion("0.9.4.0")]
+[assembly: AssemblyFileVersion("0.9.4.0")]
+[assembly: AssemblyInformationalVersion("0.9.4")]
 #endif
 
 namespace DarkwatchDarkerEdition
@@ -39,7 +39,7 @@ namespace DarkwatchDarkerEdition
         string cancelFile, gameDirectory, diagnosticsDirectory;
         readonly Action cancelPreparation;
         bool checkingRelease, startupStarted, windowClosed, completeUpdate, manageOpen, sourceOpen, releaseRequested, freshStatus;
-        string releaseStatus = "idle", latestRelease, releaseUrl;
+        string releaseStatus = "idle", latestRelease, releaseUrl, unavailableHost;
         // RecompLauncher installs and updates this folder itself.
         static readonly bool Managed = Environment.GetEnvironmentVariable("RECOMPLAUNCHER") == "1";
 
@@ -343,7 +343,8 @@ namespace DarkwatchDarkerEdition
         {
             return version != null && version.Length <= 40 &&
                 Regex.IsMatch(version, @"\A[0-9]+(?:\.[0-9]+){1,3}\z") &&
-                String.Equals(url, "https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v" + version, StringComparison.Ordinal);
+                (String.Equals(url, "https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v" + version, StringComparison.Ordinal) ||
+                 String.Equals(url, "https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v" + version, StringComparison.Ordinal));
         }
 
         void SetReleaseStatus()
@@ -356,13 +357,15 @@ namespace DarkwatchDarkerEdition
             Get<Button>("CheckUpdatesButton").Visibility = Managed ? Visibility.Collapsed : Visibility.Visible;
             Get<Button>("CheckUpdatesButton").IsEnabled = !Managed && !checkingRelease && !busy;
             Get<Button>("CheckUpdatesButton").Content = checkingRelease ? Copy("CHECKING…", "BUSCANDO…") : Copy("CHECK FOR UPDATES", "BUSCAR ACTUALIZACIONES");
-            Get<Button>("CheckUpdatesButton").ToolTip = Copy("Check GitHub for a newer Windows release. This does not change your installation.", "Busca una versión más reciente para Windows en GitHub. No modifica tu instalación.");
+            Get<Button>("CheckUpdatesButton").ToolTip = Copy("Check GitHub and GitLab for a newer Windows release. This does not change your installation.", "Busca una versión más reciente para Windows en GitHub y GitLab. No modifica tu instalación.");
             Get<TextBlock>("ReleaseStatus").Text = Managed ? Copy("RecompLauncher keeps this game up to date", "RecompLauncher mantiene este juego actualizado")
                 : checkingRelease ? Copy("Checking for updates…", "Buscando actualizaciones…")
                 : releaseStatus == "available" ? Copy("Version " + latestRelease + " available", "Versión " + latestRelease + " disponible")
                 : releaseStatus == "current" ? Copy("No newer release", "No hay versión más reciente")
                 : releaseStatus == "unavailable" ? Copy("Could not check for updates", "No se pudo comprobar")
-                : Copy("Check GitHub for updates", "Buscar actualizaciones en GitHub");
+                : Copy("Check GitHub and GitLab for updates", "Buscar actualizaciones en GitHub y GitLab");
+            if (!Managed && !checkingRelease && unavailableHost != null)
+                Get<TextBlock>("ReleaseStatus").Text += Copy(" · " + unavailableHost + " offline", " · " + unavailableHost + " sin conexión");
         }
 
         async Task CheckForUpdates()
@@ -399,7 +402,8 @@ namespace DarkwatchDarkerEdition
             finally { checkingRelease = false; }
             if (windowClosed) return;
             releaseStatus = "unavailable"; releaseUrl = null; latestRelease = null;
-            object status, version, url;
+            object status, version, url, missing;
+            unavailableHost = result != null && result.TryGetValue("unavailable_host", out missing) ? missing as string : null;
             if (result != null && result.TryGetValue("status", out status)) {
                 if (Object.Equals(status, "current")) releaseStatus = "current";
                 else if (Object.Equals(status, "available") && result.TryGetValue("latest_version", out version) &&
@@ -500,7 +504,7 @@ namespace DarkwatchDarkerEdition
             Get<Button>("RussianButton").Content = russianInstalled
                 ? Copy("DOWNLOAD AND REINSTALL RUSSIAN", "DESCARGAR Y REINSTALAR RUSO")
                 : Copy("DOWNLOAD AND INSTALL RUSSIAN", "DESCARGAR E INSTALAR RUSO");
-            Get<Button>("RussianButton").ToolTip = Copy("Download Russian text and subtitles from GitHub. Voices stay in English. Choose Русский after installation.", "Descarga textos y subtítulos en ruso desde GitHub. Las voces siguen en inglés. Elige Русский después de la instalación.");
+            Get<Button>("RussianButton").ToolTip = Copy("Download Russian text and subtitles from GitLab. Voices stay in English. Choose Русский after installation.", "Descarga textos y subtítulos en ruso desde GitLab. Las voces siguen en inglés. Elige Русский después de la instalación.");
             Get<ComboBox>("LanguageChoice").IsEnabled = !busy && installed;
             Get<ComboBoxItem>("SpanishChoice").IsEnabled = spanishInstalled;
             Get<ComboBoxItem>("PortugueseChoice").IsEnabled = portugueseInstalled;
@@ -735,7 +739,7 @@ namespace DarkwatchDarkerEdition
                 language = state == "spanish-offline" ? "es" : "en";
                 releaseStatus = state == "spanish-offline" ? "unavailable" : "available";
                 latestRelease = "0.7";
-                releaseUrl = "https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.7";
+                releaseUrl = "https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases/v0.7";
                 state = state == "spanish-offline" ? "spanish-ready" : "ready";
             }
             if (state == "french-ready" || state == "german-ready" || state == "italian-ready") ApplyState(new Dictionary<string, object> { { "installed", true }, { "ready", true }, { "hd_textures_installed", true }, { "french_installed", true }, { "german_installed", true }, { "italian_installed", true }, { "language", state == "french-ready" ? "fr" : state == "german-ready" ? "de" : "it" }, { "message", "Disc language installed. Text, subtitles and voices are ready." }, { "percent", 100 } });

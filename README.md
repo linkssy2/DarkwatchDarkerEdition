@@ -1,23 +1,32 @@
-# Darkwatch: Darker Edition 0.9.2
+# Darkwatch: Darker Edition 0.9.4
 
 **Online multiplayer is still experimental.** Player Two's hits can fail to
 register. Enemies, ragdolls and campaign events can fall out of sync. Back up
 your saves before testing. Authenticated Xbox Live remains unverified.
 
-Download [Windows x64 or the native Linux AppImage](https://github.com/linkssy2/DarkwatchDarkerEdition/releases/tag/v0.9.2).
-Supply your own supported Xbox disc image or extracted game files. The optional
-0.7 HD texture pack remains compatible.
+Get the Windows x64 ZIP or native Linux AppImage from
+[GitLab](https://gitlab.com/linkssy4/darkwatch-darker-edition/-/releases)
+or [GitHub](https://github.com/linkssy2/DarkwatchDarkerEdition/releases).
+Check the version on the release page. Supply your own supported Xbox disc
+image or extracted game files. The 0.7 HD texture pack remains compatible.
 
-## Changes in 0.9.2
+## Updating
 
-- Choose where the standalone Linux launcher stores your game and saves.
-  You can install directly to a microSD card, copy your current game or select
-  a folder you already moved.
-- A complete installation moved to another drive can be verified without
-  the original disc. If the drive is missing, the launcher offers to reconnect
-  or select another folder.
+Back up your saves and settings before updating. Standalone launchers from
+0.9.4 check both hosts. If one is unavailable, the other can still offer a
+compatible update. A mismatch in size or SHA-256 for the same release stops
+the update.
 
-See the [release notes](docs/RELEASE-0.9.2.md) and [credits](CREDITS.md).
+- **Windows** — Use **Check for updates** and **Install update**. If your old
+  launcher cannot find the update, close the launcher and game and extract the
+  complete ZIP into the existing 0.9.x folder. Keep `GameData` and `assets`.
+- **Native Linux and Steam Deck** — Open the release page from **Check for
+  updates**, download the new AppImage, verify it against `SHA256SUMS.txt`,
+  replace the old AppImage and make it executable. Keep your data folder.
+- **RecompLauncher** — Update the existing library entry. Managed installations
+  leave updates to RecompLauncher. See [setup and backups](docs/RECOMPLAUNCHER.md).
+
+See the [release notes](docs/RELEASE-0.9.4.md) and [credits](CREDITS.md).
 
 ## Starting on Linux
 
@@ -31,7 +40,7 @@ chmod +x Darkwatch-Linux-x64.AppImage
 ```
 
 Without FUSE, run `./Darkwatch-Linux-x64.AppImage --appimage-extract-and-run`.
-To update from 0.9.1, close the game and replace the AppImage. Keep the data
+To update from native 0.9.1 or 0.9.2, close the game and replace the AppImage. Keep the data
 folder and your saves. No import is needed for an existing native installation.
 
 **Choosing storage** — In the standalone launcher, choose **Install location**
@@ -67,7 +76,7 @@ RecompLauncher manages its own game data. Update the existing entry and choose
 ## Languages
 
 Close the game before installing a language. For offline Russian setup use the
-[official Russian ZIP](https://github.com/linkssy2/DarkwatchDarkerEdition/releases/download/v0.9.2/Darkwatch-Darker-Edition-0.9.2-Russian-Translation.zip)
+[official Russian ZIP](https://gitlab.com/linkssy4/darkwatch-darker-edition/-/raw/cf8ed7dfa21f22c853bfee6f7961060a2dfc0982/v0.9.2/Darkwatch-Darker-Edition-0.9.2-Russian-Translation.zip?inline=false)
 or its extracted `language_text.bin`. The launcher verifies the translation.
 
 - **Windows** — In **Manage**, choose **Install Russian From File** or

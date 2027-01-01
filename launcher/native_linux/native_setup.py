@@ -17,6 +17,7 @@ import character_preview
 import gameplay_hd
 
 MANAGED = "GameData/versions/00000000000000000000000000000066"
+PACKAGE_VERSION = "0.9.4"
 DATA_NAME = "darkwatch-darker-edition"
 READY = "native-linux-ready.json"
 PROFILE = "native-linux-profile.json"
@@ -384,6 +385,7 @@ def main(argv=None):
     parser.add_argument("--install-dir", type=Path, metavar="DIR", help="Empty folder for a fresh standalone --prepare")
     action.add_argument("--prepare", action="store_true", help="Verify or import your Xbox disc without launching")
     action.add_argument("--verify", action="store_true", help="Check a relocated game without importing it again")
+    action.add_argument("--check-updates", action="store_true", help="Check GitHub and GitLab for a newer native AppImage")
     action.add_argument("--play", action="store_true", help="Start the prepared game (default)")
     action.add_argument("--install-russian", nargs="?", const="", metavar="FILE",
                         help="Download Russian text or install the official ZIP or extracted language_text.bin")
@@ -402,10 +404,20 @@ def main(argv=None):
     if (args.install_dir and not args.prepare) or (args.copy_source and not args.copy_install) or (target and options):
         parser.error("Use --install-dir with --prepare, or --use-install DIR or --copy-install DIR separately.")
     language = args.install_russian is not None or args.install_portuguese or args.install_disc_language or args.set_language
-    if ((args.prepare or args.verify or language) and options) or ((args.game or args.enhanced or args.migrate_from or args.install_hd_textures) and not args.prepare):
+    if ((args.prepare or args.verify or args.check_updates or language) and options) or ((args.game or args.enhanced or args.migrate_from or args.install_hd_textures) and not args.prepare):
         parser.error("Use --prepare [--game PATH] [--enhanced | --migrate-from OLD_INSTALL] [--install-hd-textures ZIP], --verify or --play [game options].")
     if args.migrate_from and args.enhanced:
         parser.error("Migration keeps the character profile from your previous installation.")
+    if args.check_updates:
+        if managed:
+            print("RecompLauncher keeps this game up to date.")
+            return 0
+        import release_check
+        release = release_check.check(PACKAGE_VERSION, "appimage")
+        if release["status"] == "available":
+            print(release["release_url"])
+        print(release["message"])
+        return 0
     try:
         files = json.loads((SUPPORT / "supported-disc.json").read_text(encoding="utf-8"))["files"]
         files.sort(key=lambda item: item["path"] != "default.xbe")
@@ -447,6 +459,9 @@ def main(argv=None):
                 state = "repair" if any((root / name).exists() for name in (READY, PROFILE, "install.json")) else "new"
             os.execv(launcher, [str(launcher), str(SUPPORT.parent), str(root), str(default), state, profile])
         with data_lock(root) as lock:
+            if managed:
+                import managed_saves
+                managed_saves.recover(intake.safe_destination(root, "hdd"))
             if (args.install_dir or args.copy_install) and any(root.iterdir()):
                 raise ValueError("Select an empty folder or use an existing game. Nothing was overwritten.")
             profile = installed_profile(root, args.enhanced)

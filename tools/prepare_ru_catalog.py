@@ -17,8 +17,9 @@ from release_check import REPOSITORY
 
 # Keep clients on this exact asset until a new translation is released.
 PACK_VERSION = "0.9.2"
-PACK_URL = (f"{REPOSITORY}/releases/download/v{PACK_VERSION}/"
-            f"Darkwatch-Darker-Edition-{PACK_VERSION}-Russian-Translation.zip")
+PACK_COMMIT = "cf8ed7dfa21f22c853bfee6f7961060a2dfc0982"
+PACK_URL = (f"{REPOSITORY}/-/raw/{PACK_COMMIT}/v{PACK_VERSION}/"
+            f"Darkwatch-Darker-Edition-{PACK_VERSION}-Russian-Translation.zip?inline=false")
 
 
 def alphabet():
